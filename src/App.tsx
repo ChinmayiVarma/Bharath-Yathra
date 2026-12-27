@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ArrowRight, Compass, RotateCcw, AlertCircle, AlertTriangle } from 'lucide-react';
-import type { Category, Destination, ExplorerProgress, Region, SafetyAlert } from './types';
+import type {
+  AlertModerationHistoryEntry,
+  Category,
+  Destination,
+  ExplorerProgress,
+  FieldNote,
+  FieldNoteAuthorKind,
+  Region,
+  SafetyAlert,
+} from './types';
 import type {
   AppScreen,
   DestinationSubmission,
   GovtAdminRequest,
   PrototypeAuthCredential,
+  ReviewModerationHistoryEntry,
   ReviewSubmission,
   RoleCategory,
   SubmissionStatus,
@@ -23,6 +33,7 @@ import {
   deduplicateById,
   hasStorageKey,
   isRecord,
+  persistMultipleJson,
   safeLoadArrayRecovering,
   safeLoadJson,
   safeRemoveKey,
@@ -31,12 +42,16 @@ import {
 import {
   canAccessDashboardRole,
   canEditSubmission,
+  canManageFieldNote,
   canManageGovtAdmins,
   canModerateAlert,
   canModerateDestination,
   canModerateOwnSubmission,
+  canModerateReview,
   canSubmitAlert,
   canSubmitDestination,
+  canTransitionAlertStatus,
+  canTransitionReviewStatus,
   canTransitionSubmissionStatus,
   createEntityId,
   hasAuthorityImpersonation,
@@ -47,6 +62,7 @@ import {
   isSuperAdmin,
   normalizeIndianState,
   nowIso,
+  validateAlertExpiry,
   validateIndianCoordinates,
 } from './utils/permissions';
 import { HomeView } from './components/HomeView';
@@ -263,11 +279,52 @@ function isProgressMap(val: unknown): val is Record<string, ExplorerProgress> {
   return isRecord(val);
 }
 
+function normalizeFieldNote(raw: unknown): FieldNote | null {
+  if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.text !== 'string') return null;
+  const authorKindRaw = raw.authorKind;
+  let authorKind: FieldNoteAuthorKind = 'legacy';
+  let authorId: string | null = null;
+  if (
+    authorKindRaw === 'account' &&
+    typeof raw.authorId === 'string' &&
+    raw.authorId.length > 0
+  ) {
+    authorKind = 'account';
+    authorId = raw.authorId;
+  } else if (authorKindRaw === 'guest' || authorKindRaw === 'sample' || authorKindRaw === 'legacy') {
+    authorKind = authorKindRaw;
+    authorId = null;
+  }
+  return {
+    id: raw.id,
+    authorId,
+    authorKind,
+    author: typeof raw.author === 'string' && raw.author.trim() ? raw.author : 'Legacy Note',
+    date: typeof raw.date === 'string' ? raw.date : 'Earlier date',
+    text: raw.text,
+    helpful: typeof raw.helpful === 'number' && Number.isFinite(raw.helpful) ? Math.max(0, raw.helpful) : 0,
+    editedAt: typeof raw.editedAt === 'string' ? raw.editedAt : undefined,
+  };
+}
+
 function normalizeLoadedDestinations(raw: Destination[]): Destination[] {
   const seedMap = new Map(INITIAL_DESTINATIONS.map((d) => [d.id, d]));
 
   return deduplicateById(raw).map((d) => {
     const seed = seedMap.get(d.id);
+    const seedNoteIds = new Set((seed?.fieldNotes ?? []).map((n) => n.id));
+    const migratedNotes: FieldNote[] = Array.isArray(d.fieldNotes)
+      ? d.fieldNotes
+          .map((n) => {
+            const norm = normalizeFieldNote(n);
+            if (!norm) return null;
+            if (norm.authorKind === 'legacy' && seedNoteIds.has(norm.id)) {
+              return { ...norm, authorKind: 'sample' as const, authorId: null };
+            }
+            return norm;
+          })
+          .filter((n): n is FieldNote => n !== null)
+      : [];
     return {
       ...d,
       district: d.district || seed?.district || 'Not specified',
@@ -278,7 +335,7 @@ function normalizeLoadedDestinations(raw: Destination[]): Destination[] {
           : seed?.isGeneratedIllustration,
       imageCaption: seed?.imageCaption ?? d.imageCaption,
       isSampleData: typeof d.isSampleData === 'boolean' ? d.isSampleData : seed?.isSampleData ?? false,
-      fieldNotes: Array.isArray(d.fieldNotes) ? d.fieldNotes : [],
+      fieldNotes: migratedNotes,
       safety: {
         ...d.safety,
         safetyVerified: typeof d.safety.safetyVerified === 'boolean' ? d.safety.safetyVerified : false,
@@ -399,7 +456,12 @@ function loadInitialPrototypeState() {
 
   return {
     destinations,
-    alerts: deduplicateById(alertsRes.value),
+    alerts: deduplicateById(
+      alertsRes.value.map((a) => ({
+        ...a,
+        moderationHistory: Array.isArray(a.moderationHistory) ? a.moderationHistory : [],
+      })),
+    ),
     progressByUser: normalizedProgressMap,
     accounts: deduplicateById(accountsRes.value),
     credentials: credsRes.value,
@@ -413,10 +475,22 @@ function loadInitialPrototypeState() {
       })),
     ),
     reviews: deduplicateById(
-      reviewsRes.value.map((r) => ({
-        ...r,
-        evidenceAuthenticated: false as const,
-      })),
+      reviewsRes.value.map((r) => {
+        const hasEvidence = Boolean(r.evidenceSummary && r.evidenceSummary.trim().length > 0);
+        const rawEvidenceStatus: string | undefined = r.evidenceStatus;
+        const migratedEvidenceStatus: 'none' | 'submitted' | 'moderator_reviewed' =
+          rawEvidenceStatus === 'moderator_reviewed' || rawEvidenceStatus === 'submitted' || rawEvidenceStatus === 'none'
+            ? rawEvidenceStatus
+            : hasEvidence
+              ? 'submitted'
+              : 'none';
+        return {
+          ...r,
+          evidenceStatus: hasEvidence ? migratedEvidenceStatus : 'none',
+          evidenceAuthenticated: false as const,
+          history: Array.isArray(r.history) ? r.history : [],
+        };
+      }),
     ),
     govtRequests: deduplicateById(govtRes.value),
     warnings,
@@ -490,34 +564,43 @@ export function App() {
   const [verificationFlow, setVerificationFlow] = useState<VerificationFlowKind | null>(null);
   const [roleHubOpen, setRoleHubOpen] = useState(false);
 
-  // Persist non-sensitive prototype state to browser localStorage
+  const saveKeyOrReport = (key: string, value: unknown): boolean => {
+    const res = safeSaveJson(key, value);
+    if (!res.ok) {
+      setBannerNotice({ tone: 'error', text: res.error ?? `Failed to save "${key}".` });
+      return false;
+    }
+    return true;
+  };
+
+  // Persist non-sensitive prototype state to browser localStorage with explicit error reporting
   useEffect(() => {
-    safeSaveJson(STORAGE_DESTS, destinations);
+    saveKeyOrReport(STORAGE_DESTS, destinations);
   }, [destinations]);
   useEffect(() => {
-    safeSaveJson(STORAGE_ALERTS, alerts);
+    saveKeyOrReport(STORAGE_ALERTS, alerts);
   }, [alerts]);
   useEffect(() => {
-    safeSaveJson(STORAGE_PROGRESS_BY_USER, progressByUser);
+    saveKeyOrReport(STORAGE_PROGRESS_BY_USER, progressByUser);
   }, [progressByUser]);
   useEffect(() => {
-    safeSaveJson(STORAGE_ACCOUNTS, accounts);
+    saveKeyOrReport(STORAGE_ACCOUNTS, accounts);
   }, [accounts]);
   useEffect(() => {
-    safeSaveJson(STORAGE_CREDENTIALS, credentials);
+    saveKeyOrReport(STORAGE_CREDENTIALS, credentials);
   }, [credentials]);
   useEffect(() => {
-    if (sessionUserId) safeSaveJson(STORAGE_SESSION, sessionUserId);
+    if (sessionUserId) saveKeyOrReport(STORAGE_SESSION, sessionUserId);
     else safeRemoveKey(STORAGE_SESSION);
   }, [sessionUserId]);
   useEffect(() => {
-    safeSaveJson(STORAGE_SUBS, submissions);
+    saveKeyOrReport(STORAGE_SUBS, submissions);
   }, [submissions]);
   useEffect(() => {
-    safeSaveJson(STORAGE_REVIEWS, reviews);
+    saveKeyOrReport(STORAGE_REVIEWS, reviews);
   }, [reviews]);
   useEffect(() => {
-    safeSaveJson(STORAGE_GOVT, govtRequests);
+    saveKeyOrReport(STORAGE_GOVT, govtRequests);
   }, [govtRequests]);
 
   // Clear stale session ID if non-sandbox account no longer exists
@@ -560,17 +643,23 @@ export function App() {
     setAccounts((prev) => prev.map((a) => (a.id === sessionUserId ? updater(a) : a)));
   };
 
+  const buildNextProgressMap = (
+    currentMap: Record<string, ExplorerProgress>,
+    key: string,
+    updater: (prev: ExplorerProgress) => ExplorerProgress,
+  ): Record<string, ExplorerProgress> => {
+    const current = normalizeLoadedProgress(currentMap[key]);
+    return {
+      ...currentMap,
+      [key]: updater(current),
+    };
+  };
+
   const updateProgressForKey = (
     key: string,
     updater: (prev: ExplorerProgress) => ExplorerProgress,
   ) => {
-    setProgressByUser((prev) => {
-      const current = normalizeLoadedProgress(prev[key]);
-      return {
-        ...prev,
-        [key]: updater(current),
-      };
-    });
+    setProgressByUser((prev) => buildNextProgressMap(prev, key, updater));
   };
 
   const updateActiveProgress = (updater: (prev: ExplorerProgress) => ExplorerProgress) => {
@@ -920,35 +1009,48 @@ export function App() {
     }));
   };
 
-  // Field notes: meaningful text check + XP capped at once per destination per account
-  const handleAddFieldNote = (id: string, author: string, text: string) => {
+  // Field notes: account-bound ownership, no free-text impersonation, XP capped once per destination
+  const handleAddFieldNote = (id: string, text: string): boolean => {
     const cleanText = text.trim();
-    if (!isMeaningfulText(cleanText, 10, 'Field note').valid) {
-      showNotice('error', 'Field note must contain meaningful text (at least 10 characters and 3 distinct words).');
-      return;
+    const check = isMeaningfulText(cleanText, 10, 'Field note');
+    if (!check.valid) {
+      showNotice(
+        'error',
+        check.error ?? 'Field note must contain meaningful text (at least 10 characters and 3 distinct words).',
+      );
+      return false;
     }
-    const cleanAuthor = author.trim() || currentUser?.name || 'Community Member';
 
-    setDestinations((prev) =>
-      prev.map((d) =>
-        d.id === id
-          ? {
-              ...d,
-              fieldNotes: [
-                {
-                  id: createEntityId('fn'),
-                  author: cleanAuthor,
-                  date: nowIso(),
-                  text: cleanText,
-                  helpful: 0,
-                },
-                ...d.fieldNotes,
-              ],
-            }
-          : d,
-      ),
+    const targetDest = destinations.find((d) => d.id === id);
+    if (!targetDest) {
+      showNotice('error', 'Destination not found.');
+      return false;
+    }
+
+    const newNote: FieldNote = currentUser
+      ? {
+          id: createEntityId('fn'),
+          authorId: currentUser.id,
+          authorKind: 'account',
+          author: currentUser.name,
+          date: nowIso(),
+          text: cleanText,
+          helpful: 0,
+        }
+      : {
+          id: createEntityId('fn'),
+          authorId: null,
+          authorKind: 'guest',
+          author: 'Guest Contribution',
+          date: nowIso(),
+          text: cleanText,
+          helpful: 0,
+        };
+
+    const nextDestinations = destinations.map((d) =>
+      d.id === id ? { ...d, fieldNotes: [newNote, ...d.fieldNotes] } : d,
     );
-    updateActiveProgress((prev) => {
+    const nextProgress = buildNextProgressMap(progressByUser, progressKey, (prev) => {
       const alreadyRewarded = prev.rewardedNoteDestIds.includes(id);
       return {
         ...prev,
@@ -958,6 +1060,80 @@ export function App() {
         xp: alreadyRewarded ? prev.xp : prev.xp + 15,
       };
     });
+
+    const saved = persistMultipleJson([
+      { key: STORAGE_DESTS, value: nextDestinations },
+      { key: STORAGE_PROGRESS_BY_USER, value: nextProgress },
+    ]);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Could not save field note to browser storage.');
+      return false;
+    }
+
+    setDestinations(nextDestinations);
+    setProgressByUser(nextProgress);
+    showNotice('success', 'Field note saved locally.');
+    return true;
+  };
+
+  const handleEditFieldNote = (destId: string, noteId: string, text: string): boolean => {
+    const dest = destinations.find((d) => d.id === destId);
+    const existingNote = dest?.fieldNotes.find((n) => n.id === noteId);
+    if (!dest || !existingNote) {
+      showNotice('error', 'Field note not found.');
+      return false;
+    }
+    if (!canManageFieldNote(currentUser, existingNote)) {
+      showNotice('error', 'Access denied: you can only edit field notes owned by your signed-in account.');
+      return false;
+    }
+    const cleanText = text.trim();
+    const check = isMeaningfulText(cleanText, 10, 'Field note');
+    if (!check.valid) {
+      showNotice('error', check.error ?? 'Field note must contain meaningful text.');
+      return false;
+    }
+    const nextDestinations = destinations.map((d) =>
+      d.id === destId
+        ? {
+            ...d,
+            fieldNotes: d.fieldNotes.map((n) =>
+              n.id === noteId ? { ...n, text: cleanText, editedAt: nowIso() } : n,
+            ),
+          }
+        : d,
+    );
+    const saved = safeSaveJson(STORAGE_DESTS, nextDestinations);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Failed to save edited field note.');
+      return false;
+    }
+    setDestinations(nextDestinations);
+    showNotice('success', 'Your field note has been updated.');
+    return true;
+  };
+
+  const handleDeleteFieldNote = (destId: string, noteId: string) => {
+    const dest = destinations.find((d) => d.id === destId);
+    const existingNote = dest?.fieldNotes.find((n) => n.id === noteId);
+    if (!dest || !existingNote) {
+      showNotice('error', 'Field note not found.');
+      return;
+    }
+    if (!canManageFieldNote(currentUser, existingNote)) {
+      showNotice('error', 'Access denied: you can only delete field notes owned by your signed-in account.');
+      return;
+    }
+    const nextDestinations = destinations.map((d) =>
+      d.id === destId ? { ...d, fieldNotes: d.fieldNotes.filter((n) => n.id !== noteId) } : d,
+    );
+    const saved = safeSaveJson(STORAGE_DESTS, nextDestinations);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Failed to delete field note from browser storage.');
+      return;
+    }
+    setDestinations(nextDestinations);
+    showNotice('info', 'Your field note has been deleted.');
   };
 
   // Strictly enforce verified contributor auth inside the actual submission handler
@@ -1016,11 +1192,22 @@ export function App() {
       ],
     };
 
-    setSubmissions((prev) => [enriched, ...prev]);
-    updateProgressForKey(currentUser.id, (prev) => ({
+    const nextSubmissions = [enriched, ...submissions];
+    const nextProgress = buildNextProgressMap(progressByUser, currentUser.id, (prev) => ({
       ...prev,
       contributionsCount: prev.contributionsCount + 1,
     }));
+    const saved = persistMultipleJson([
+      { key: STORAGE_SUBS, value: nextSubmissions },
+      { key: STORAGE_PROGRESS_BY_USER, value: nextProgress },
+    ]);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Submission could not be saved to browser storage.');
+      return;
+    }
+
+    setSubmissions(nextSubmissions);
+    setProgressByUser(nextProgress);
     showNotice(
       'success',
       `"${enriched.name}" submitted to the moderation queue. XP (+60) is awarded once upon approval. Content approval never marks the site safe.`,
@@ -1093,7 +1280,13 @@ export function App() {
       ],
     };
 
-    setSubmissions((prev) => prev.map((s) => (s.id === existing.id ? safeUpdated : s)));
+    const nextSubmissions = submissions.map((s) => (s.id === existing.id ? safeUpdated : s));
+    const saved = safeSaveJson(STORAGE_SUBS, nextSubmissions);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Revised submission could not be saved.');
+      return;
+    }
+    setSubmissions(nextSubmissions);
     showNotice('success', `Revised submission "${safeUpdated.name}" returned to Pending Review.`);
   };
 
@@ -1135,13 +1328,14 @@ export function App() {
     }
 
     let publishedId = target.publishedDestinationId;
+    let nextDestinations = destinations;
+    let nextProgress = progressByUser;
+    let unpublishRemovedId: string | null = null;
 
     // Immediately unpublish if a previously approved destination is rejected or sent back for changes
     if ((status === 'Rejected' || status === 'Changes Requested') && publishedId) {
-      const removedId = publishedId;
-      setDestinations((prev) => prev.filter((d) => d.id !== removedId));
-      setDrawerDestId((prev) => (prev === removedId ? null : prev));
-      setMapSelectedId((prev) => (prev === removedId ? null : prev));
+      unpublishRemovedId = publishedId;
+      nextDestinations = destinations.filter((d) => d.id !== unpublishRemovedId);
       publishedId = undefined;
     }
 
@@ -1201,6 +1395,8 @@ export function App() {
             ? [
                 {
                   id: createEntityId('fn'),
+                  authorId: target.submittedById,
+                  authorKind: 'account',
                   author: target.submittedByName,
                   date: nowIso(),
                   text: target.safetyNotes,
@@ -1209,11 +1405,11 @@ export function App() {
               ]
             : [],
         };
-        setDestinations((prev) => deduplicateById([publishedDest, ...prev]));
+        nextDestinations = deduplicateById([publishedDest, ...destinations]);
       }
 
       // Award +60 XP ONCE to the contributor's isolated account bucket
-      updateProgressForKey(target.submittedById, (prev) => {
+      nextProgress = buildNextProgressMap(progressByUser, target.submittedById, (prev) => {
         if (prev.rewardedSubmissionIds.includes(target.id)) return prev;
         return {
           ...prev,
@@ -1231,20 +1427,39 @@ export function App() {
       timestamp: nowIso(),
     };
 
-    setSubmissions((prev) =>
-      prev.map((s) =>
-        s.id === id
-          ? {
-              ...s,
-              status,
-              moderatorNote: cleanNote || s.moderatorNote,
-              moderatedBy: currentUser.name,
-              publishedDestinationId: publishedId,
-              history: [...(s.history ?? []), entry],
-            }
-          : s,
-      ),
+    const nextSubmissions = submissions.map((s) =>
+      s.id === id
+        ? {
+            ...s,
+            status,
+            moderatorNote: cleanNote || s.moderatorNote,
+            moderatedBy: currentUser.name,
+            publishedDestinationId: publishedId,
+            history: [...(s.history ?? []), entry],
+          }
+        : s,
     );
+
+    const writes: Array<{ key: string; value: unknown }> = [
+      { key: STORAGE_SUBS, value: nextSubmissions },
+    ];
+    if (nextDestinations !== destinations) writes.push({ key: STORAGE_DESTS, value: nextDestinations });
+    if (nextProgress !== progressByUser) writes.push({ key: STORAGE_PROGRESS_BY_USER, value: nextProgress });
+
+    const saved = persistMultipleJson(writes);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Moderation update could not be saved.');
+      return;
+    }
+
+    if (nextDestinations !== destinations) setDestinations(nextDestinations);
+    if (nextProgress !== progressByUser) setProgressByUser(nextProgress);
+    if (unpublishRemovedId) {
+      setDrawerDestId((prev) => (prev === unpublishRemovedId ? null : prev));
+      setMapSelectedId((prev) => (prev === unpublishRemovedId ? null : prev));
+    }
+    setSubmissions(nextSubmissions);
+    showNotice('success', `Submission "${target.name}" marked as ${status}.`);
   };
 
   const handleSubmitReview = (review: ReviewSubmission) => {
@@ -1271,10 +1486,8 @@ export function App() {
       return;
     }
 
-    if (
-      review.tier === 'verified' ||
-      (review.evidenceSummary && review.evidenceSummary.trim().length > 0)
-    ) {
+    const hasEvidenceText = Boolean(review.evidenceSummary && review.evidenceSummary.trim().length > 0);
+    if (review.tier === 'verified' || hasEvidenceText) {
       const evCheck = isMeaningfulEvidence(review.evidenceSummary ?? '');
       if (!evCheck.valid) {
         showNotice('error', evCheck.error ?? 'Provide meaningful visit evidence.');
@@ -1288,11 +1501,13 @@ export function App() {
       authorName: currentUser.name,
       tier: currentUser.roles.reviewer === 'verified' ? 'verified' : 'basic',
       status: 'Pending Review',
+      evidenceStatus: hasEvidenceText ? 'submitted' : 'none',
       evidenceAuthenticated: false,
+      history: [],
     };
 
-    setReviews((prev) => [safeReview, ...prev]);
-    updateProgressForKey(currentUser.id, (prev) => {
+    const nextReviews = [safeReview, ...reviews];
+    const nextProgress = buildNextProgressMap(progressByUser, currentUser.id, (prev) => {
       const alreadyRewarded = prev.rewardedReviewDestIds.includes(review.destinationId);
       return {
         ...prev,
@@ -1302,7 +1517,22 @@ export function App() {
         xp: alreadyRewarded ? prev.xp : prev.xp + 20,
       };
     });
-    showNotice('success', 'Review submitted for moderation. Evidence is marked unauthenticated pending review.');
+
+    const saved = persistMultipleJson([
+      { key: STORAGE_REVIEWS, value: nextReviews },
+      { key: STORAGE_PROGRESS_BY_USER, value: nextProgress },
+    ]);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Review could not be saved to browser storage.');
+      return;
+    }
+
+    setReviews(nextReviews);
+    setProgressByUser(nextProgress);
+    showNotice(
+      'success',
+      'Review submitted for moderation. Evidence submitted – authenticity not independently verified.',
+    );
   };
 
   const handleUpdateReview = (updated: ReviewSubmission) => {
@@ -1328,10 +1558,8 @@ export function App() {
       return;
     }
 
-    if (
-      existing.tier === 'verified' ||
-      (updated.evidenceSummary && updated.evidenceSummary.trim().length > 0)
-    ) {
+    const hasEvidenceText = Boolean(updated.evidenceSummary && updated.evidenceSummary.trim().length > 0);
+    if (existing.tier === 'verified' || hasEvidenceText) {
       const evCheck = isMeaningfulEvidence(updated.evidenceSummary ?? '');
       if (!evCheck.valid) {
         showNotice('error', evCheck.error ?? 'Provide meaningful visit evidence.');
@@ -1339,21 +1567,29 @@ export function App() {
       }
     }
 
-    setReviews((prev) =>
-      prev.map((r) =>
-        r.id === existing.id
-          ? {
-              ...updated,
-              authorId: existing.authorId,
-              authorName: existing.authorName,
-              tier: existing.tier,
-              status: 'Pending Review',
-              evidenceAuthenticated: false,
-              updatedAt: nowIso(),
-            }
-          : r,
-      ),
+    const nextReviews = reviews.map((r) =>
+      r.id === existing.id
+        ? {
+            ...updated,
+            authorId: existing.authorId,
+            authorName: existing.authorName,
+            tier: existing.tier,
+            status: 'Pending Review' as const,
+            evidenceStatus: hasEvidenceText ? ('submitted' as const) : ('none' as const),
+            evidenceAuthenticated: false as const,
+            history: existing.history ?? [],
+            updatedAt: nowIso(),
+          }
+        : r,
     );
+
+    const saved = safeSaveJson(STORAGE_REVIEWS, nextReviews);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Updated review could not be saved.');
+      return;
+    }
+
+    setReviews(nextReviews);
     showNotice('success', 'Review updated and returned to Pending Review.');
   };
 
@@ -1365,7 +1601,13 @@ export function App() {
       showNotice('error', 'Access denied: you can only delete your own reviews.');
       return;
     }
-    setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+    const nextReviews = reviews.filter((r) => r.id !== reviewId);
+    const saved = safeSaveJson(STORAGE_REVIEWS, nextReviews);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Review could not be deleted from browser storage.');
+      return;
+    }
+    setReviews(nextReviews);
     showNotice('info', 'Your review has been deleted.');
   };
 
@@ -1380,8 +1622,22 @@ export function App() {
       return;
     }
 
-    if (target.status === status) {
-      showNotice('info', `Duplicate action ignored: review is already "${status}".`);
+    const targetDest = destinations.find((d) => d.id === target.destinationId);
+    if (!isSuperAdmin(currentUser)) {
+      if (!targetDest || !canModerateReview(currentUser, targetDest.state)) {
+        showNotice(
+          'error',
+          targetDest
+            ? `Your Government Admin jurisdiction (${currentUser.govtJurisdiction ?? 'none'}) cannot moderate reviews for ${targetDest.name} (${targetDest.state}).`
+            : 'Cannot verify destination jurisdiction for this review. Moderation blocked for Government Admin.',
+        );
+        return;
+      }
+    }
+
+    const transitionCheck = canTransitionReviewStatus(target.status, status);
+    if (!transitionCheck.allowed) {
+      showNotice('error', transitionCheck.error ?? 'Invalid review moderation transition.');
       return;
     }
 
@@ -1396,17 +1652,39 @@ export function App() {
       return;
     }
 
-    setReviews((prev) =>
-      prev.map((r) =>
-        r.id === id
-          ? {
-              ...r,
-              status,
-              moderatorNote: cleanNote || r.moderatorNote,
-            }
-          : r,
-      ),
+    const hasEvidence = Boolean(target.evidenceSummary && target.evidenceSummary.trim().length > 0);
+    const historyEntry: ReviewModerationHistoryEntry = {
+      id: createEntityId('rhist'),
+      moderatorId: currentUser.id,
+      moderatorName: currentUser.name,
+      moderatorRole: currentUser.roles.admin === 'super_admin' ? 'super_admin' : 'govt_admin',
+      previousStatus: target.status,
+      newStatus: status,
+      note: cleanNote || `Status updated to ${status}`,
+      timestamp: nowIso(),
+      destinationId: target.destinationId,
+    };
+
+    const nextReviews = reviews.map((r) =>
+      r.id === id
+        ? {
+            ...r,
+            status,
+            evidenceStatus: hasEvidence ? ('moderator_reviewed' as const) : ('none' as const),
+            evidenceAuthenticated: false as const,
+            moderatorNote: cleanNote || r.moderatorNote,
+            history: [...(r.history ?? []), historyEntry],
+          }
+        : r,
     );
+
+    const saved = safeSaveJson(STORAGE_REVIEWS, nextReviews);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Review moderation update could not be saved.');
+      return;
+    }
+    setReviews(nextReviews);
+    showNotice('success', `Review marked as ${status}.`);
   };
 
   // Guests cannot submit alerts; all submitted alerts enter Pending Review with 0 XP
@@ -1438,10 +1716,11 @@ export function App() {
       return;
     }
 
-    const validExpiry =
-      alert.expiresAt && Number.isFinite(Date.parse(alert.expiresAt))
-        ? new Date(Date.parse(alert.expiresAt)).toISOString()
-        : undefined;
+    const expiryCheck = validateAlertExpiry(alert.expiresAt);
+    if (!expiryCheck.valid || !expiryCheck.expiresAt) {
+      showNotice('error', expiryCheck.error ?? 'Select a valid future expiry date (up to 180 days).');
+      return;
+    }
 
     const isDemoOfficial = isAuthorizedAdmin(currentUser);
     const safeAlert: SafetyAlert = {
@@ -1456,10 +1735,17 @@ export function App() {
       sourceType: isDemoOfficial ? 'official_demo' : 'community',
       status: 'Pending Review',
       reportedAt: nowIso(),
-      expiresAt: validExpiry,
+      expiresAt: expiryCheck.expiresAt,
+      moderationHistory: [],
     };
 
-    setAlerts((prev) => [safeAlert, ...prev]);
+    const nextAlerts = [safeAlert, ...alerts];
+    const saved = safeSaveJson(STORAGE_ALERTS, nextAlerts);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Safety advisory could not be saved.');
+      return;
+    }
+    setAlerts(nextAlerts);
     showNotice('info', 'Advisory submitted for moderation. It will not appear publicly until approved.');
   };
 
@@ -1475,16 +1761,17 @@ export function App() {
       return;
     }
 
-    if (target.status === status) {
-      showNotice('info', `Duplicate action ignored: advisory is already "${status}".`);
-      return;
-    }
-
     if (!canModerateAlert(currentUser, target.state)) {
       showNotice(
         'error',
         `Your Government Admin jurisdiction (${currentUser.govtJurisdiction ?? 'none'}) cannot moderate alerts in ${target.state}.`,
       );
+      return;
+    }
+
+    const transitionCheck = canTransitionAlertStatus(target.status, status);
+    if (!transitionCheck.allowed) {
+      showNotice('error', transitionCheck.error ?? 'Invalid alert moderation transition.');
       return;
     }
 
@@ -1502,18 +1789,36 @@ export function App() {
       return;
     }
 
-    setAlerts((prev) =>
-      prev.map((a) =>
-        a.id === id
-          ? {
-              ...a,
-              status,
-              moderatorNote: cleanNote || a.moderatorNote,
-              moderatedBy: currentUser.name,
-            }
-          : a,
-      ),
+    const historyEntry: AlertModerationHistoryEntry = {
+      id: createEntityId('ahist'),
+      moderatorId: currentUser.id,
+      moderatorName: currentUser.name,
+      moderatorRole: currentUser.roles.admin === 'super_admin' ? 'super_admin' : 'govt_admin',
+      previousStatus: target.status,
+      newStatus: status,
+      note: cleanNote || `Status updated to ${status}`,
+      timestamp: nowIso(),
+    };
+
+    const nextAlerts = alerts.map((a) =>
+      a.id === id
+        ? {
+            ...a,
+            status,
+            moderatorNote: cleanNote || a.moderatorNote,
+            moderatedBy: currentUser.name,
+            moderationHistory: [...(a.moderationHistory ?? []), historyEntry],
+          }
+        : a,
     );
+
+    const saved = safeSaveJson(STORAGE_ALERTS, nextAlerts);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Safety advisory moderation update could not be saved.');
+      return;
+    }
+    setAlerts(nextAlerts);
+    showNotice('success', `Safety advisory marked as ${status}.`);
   };
 
   const handleDeleteAlert = (id: string) => {
@@ -1527,7 +1832,14 @@ export function App() {
       );
       return;
     }
-    setAlerts((prev) => prev.filter((a) => a.id !== id));
+    const nextAlerts = alerts.filter((a) => a.id !== id);
+    const saved = safeSaveJson(STORAGE_ALERTS, nextAlerts);
+    if (!saved.ok) {
+      showNotice('error', saved.error ?? 'Could not remove alert from browser storage.');
+      return;
+    }
+    setAlerts(nextAlerts);
+    showNotice('info', 'Safety advisory removed.');
   };
 
   const handleUpdateGovtRequest = (id: string, status: GovtAdminRequest['status']) => {
@@ -2019,6 +2331,7 @@ export function App() {
             {activeRole === 'admin' && isAuthorizedAdmin(currentUser) && (
               <AdminDashboard
                 user={currentUser}
+                destinations={destinations}
                 submissions={submissions}
                 reviews={reviews}
                 alerts={alerts}
@@ -2088,6 +2401,7 @@ export function App() {
 
       <DestinationDrawer
         destination={activeDrawerDestination}
+        currentUser={currentUser}
         reviews={reviews}
         onClose={() => setDrawerDestId(null)}
         isBookmarked={
@@ -2101,6 +2415,8 @@ export function App() {
         }
         onVerify={handleVerifyDestination}
         onAddFieldNote={handleAddFieldNote}
+        onEditFieldNote={handleEditFieldNote}
+        onDeleteFieldNote={handleDeleteFieldNote}
         onViewOnMap={(id) => {
           setDrawerDestId(null);
           setMapSelectedId(id);

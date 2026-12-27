@@ -106,6 +106,24 @@ export interface DestinationSubmission {
   history: SubmissionHistoryEntry[];
 }
 
+export type ReviewEvidenceStatus =
+  | 'none'
+  | 'submitted'
+  | 'moderator_reviewed'
+  | 'authenticated';
+
+export interface ReviewModerationHistoryEntry {
+  id: string;
+  moderatorId: string;
+  moderatorName: string;
+  moderatorRole: 'super_admin' | 'govt_admin';
+  previousStatus: SubmissionStatus;
+  newStatus: SubmissionStatus;
+  note: string;
+  timestamp: string;
+  destinationId: string;
+}
+
 export interface ReviewSubmission {
   id: string;
   destinationId: string;
@@ -117,12 +135,14 @@ export interface ReviewSubmission {
   visitDate: string;
   comment: string;
   evidenceSummary?: string;
-  evidenceAuthenticated: false; // Visit evidence always requires moderation
+  evidenceStatus: ReviewEvidenceStatus;
+  evidenceAuthenticated: false; // Visit evidence is never auto-authenticated in this prototype
   photoCount: number;
   status: SubmissionStatus;
   moderatorNote?: string;
   createdAt: string;
   updatedAt?: string;
+  history: ReviewModerationHistoryEntry[];
 }
 
 export interface GovtAdminRequest {

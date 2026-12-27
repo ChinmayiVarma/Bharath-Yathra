@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { CheckCircle2, Clock, AlertCircle, MapPinPlus, Info, Eye, Pencil } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Clock, AlertCircle, MapPinPlus, Info, Eye, Pencil, Upload, Trash2 } from 'lucide-react';
 import type { Category, Destination, Region } from '../types';
 import type { DestinationSubmission, UserAccount, VerificationFlowKind } from '../types/rbac';
 import {
@@ -13,6 +13,7 @@ import {
   normalizeIndianState,
   nowIso,
   validateIndianCoordinates,
+  validatePhotoFile,
 } from '../utils/permissions';
 
 interface ContributorDashboardProps {
@@ -57,15 +58,73 @@ export function ContributorDashboard({
   const [historicalContext, setHistoricalContext] = useState('');
   const [photoLabel, setPhotoLabel] = useState('');
   const [photoCount, setPhotoCount] = useState('1');
+  const [localPhotos, setLocalPhotos] = useState<
+    Array<{ id: string; name: string; sizeBytes: number; previewUrl: string }>
+  >([]);
+  const [photoError, setPhotoError] = useState('');
   const [references, setReferences] = useState('');
   const [safetyNotes, setSafetyNotes] = useState('');
   const [error, setError] = useState('');
   const [submittedSuccess, setSubmittedSuccess] = useState('');
 
+  // Revoke temporary object URLs on unmount to avoid memory leaks
+  useEffect(() => {
+    return () => {
+      localPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    };
+  }, [localPhotos]);
+
+  const handleSelectPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setPhotoError('');
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    const added: Array<{ id: string; name: string; sizeBytes: number; previewUrl: string }> = [];
+    const errors: string[] = [];
+    for (const file of files) {
+      const check = validatePhotoFile(file);
+      if (!check.valid) {
+        errors.push(check.error ?? `Invalid file: ${file.name}`);
+        continue;
+      }
+      if (localPhotos.length + added.length >= 6) {
+        errors.push('Maximum of 6 local demo photo previews per submission.');
+        break;
+      }
+      added.push({
+        id: createEntityId('img'),
+        name: file.name,
+        sizeBytes: file.size,
+        previewUrl: URL.createObjectURL(file),
+      });
+    }
+    if (errors.length > 0) setPhotoError(errors.join(' '));
+    if (added.length > 0) {
+      setLocalPhotos((prev) => {
+        const next = [...prev, ...added];
+        setPhotoCount(String(next.length));
+        return next;
+      });
+    }
+    e.target.value = '';
+  };
+
+  const handleRemovePhoto = (id: string) => {
+    setLocalPhotos((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      const next = prev.filter((p) => p.id !== id);
+      setPhotoCount(String(Math.max(1, next.length)));
+      return next;
+    });
+  };
+
   const isVerifiedContributor = canSubmitDestination(user);
   const mySubmissions = submissions.filter((s) => s.submittedById === user.id);
 
   const resetForm = () => {
+    localPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    setLocalPhotos([]);
+    setPhotoError('');
     setEditingId(null);
     setPreviewMode(false);
     setName('');
@@ -574,6 +633,67 @@ export function ContributorDashboard({
                     className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 font-mono text-sm"
                   />
                 </label>
+              </div>
+
+              <div className="rounded-md border border-dashed border-[#D6CEBE] bg-[#FAF8F4] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium text-[#1C1917]">
+                      Local Photo Previews (JPG, JPEG, PNG, WebP · max 5 MB)
+                    </p>
+                    <p className="text-xs text-[#78716C]">
+                      Local demo previews only — files are not permanently uploaded, publicly stored,
+                      or written to localStorage.
+                    </p>
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#1E3A5F] bg-white px-3 py-1.5 text-xs font-medium text-[#1E3A5F] hover:bg-[#1E3A5F]/5">
+                    <Upload className="h-3.5 w-3.5" />
+                    Choose images
+                    <input
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                      multiple
+                      onChange={handleSelectPhotos}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                {photoError && (
+                  <p role="alert" className="mt-2 text-xs text-[#8C2D2D]">
+                    {photoError}
+                  </p>
+                )}
+
+                {localPhotos.length > 0 && (
+                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {localPhotos.map((photo) => (
+                      <div
+                        key={photo.id}
+                        className="overflow-hidden rounded-md border border-[#E6E0D5] bg-white"
+                      >
+                        <img
+                          src={photo.previewUrl}
+                          alt={`Local demo preview of ${photo.name}`}
+                          className="h-24 w-full object-cover"
+                        />
+                        <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[11px] text-[#57534E]">
+                          <span className="truncate" title={photo.name}>
+                            {photo.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePhoto(photo.id)}
+                            aria-label={`Remove ${photo.name}`}
+                            className="shrink-0 text-[#8C2D2D] hover:opacity-80"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <label className="block text-sm">

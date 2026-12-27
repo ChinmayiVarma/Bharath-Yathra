@@ -3,7 +3,6 @@ import { Shield, AlertTriangle, CheckCircle2, Phone, Info, Lock } from 'lucide-r
 import type { Destination, SafetyAlert } from '../types';
 import type { UserAccount } from '../types/rbac';
 import {
-  computeExpiryIso,
   createEntityId,
   formatDisplayTimestamp,
   hasAuthorityImpersonation,
@@ -11,6 +10,7 @@ import {
   isAlertPubliclyVisible,
   isMeaningfulText,
   nowIso,
+  validateAlertExpiry,
 } from '../utils/permissions';
 
 interface SafetyViewProps {
@@ -155,9 +155,12 @@ export function SafetyView({
     const target = destinations.find((d) => d.id === alertDestId);
     if (!target) return setAlertError('Select a valid destination.');
 
-    const parsedDays = Number.parseInt(expiryDays, 10);
-    const expiresAt =
-      Number.isFinite(parsedDays) && parsedDays > 0 ? computeExpiryIso(parsedDays) : undefined;
+    const expiryCheck = validateAlertExpiry(expiryDays);
+    if (!expiryCheck.valid || !expiryCheck.expiresAt) {
+      return setAlertError(
+        expiryCheck.error ?? 'Select a valid future expiry duration between 1 and 180 days.',
+      );
+    }
 
     const isDemoOfficial = currentUser.roles.admin === 'super_admin' || currentUser.roles.admin === 'govt_admin';
     onAddAlert({
@@ -176,7 +179,8 @@ export function SafetyView({
       sourceType: isDemoOfficial ? 'official_demo' : 'community',
       status: 'Pending Review',
       reportedAt: nowIso(),
-      expiresAt,
+      expiresAt: expiryCheck.expiresAt,
+      moderationHistory: [],
     });
 
     setAlertTitle('');
@@ -560,8 +564,9 @@ export function SafetyView({
                 <option value="7">Expires in 7 days</option>
                 <option value="14">Expires in 14 days</option>
                 <option value="30">Expires in 30 days</option>
+                <option value="60">Expires in 60 days</option>
                 <option value="90">Expires in 90 days</option>
-                <option value="0">No expiry date</option>
+                <option value="180">Expires in 180 days (max)</option>
               </select>
 
               <input

@@ -10,27 +10,37 @@ import {
   Navigation,
   Phone,
   ThumbsUp,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import type { Destination } from '../types';
-import type { ReviewSubmission } from '../types/rbac';
+import type { ReviewSubmission, UserAccount } from '../types/rbac';
 import { DestinationMedia } from './DestinationMedia';
-import { isMeaningfulText } from '../utils/permissions';
+import {
+  canManageFieldNote,
+  formatDisplayTimestamp,
+  isMeaningfulText,
+} from '../utils/permissions';
 import { useModalBehavior } from '../hooks/useModalBehavior';
 
 interface DestinationDrawerProps {
   destination: Destination | null;
+  currentUser: UserAccount | null;
   reviews: ReviewSubmission[];
   onClose: () => void;
   isBookmarked: boolean;
   onToggleBookmark: (id: string) => void;
   isVerified: boolean;
   onVerify: (id: string) => void;
-  onAddFieldNote: (id: string, author: string, text: string) => void;
+  onAddFieldNote: (id: string, text: string) => boolean;
+  onEditFieldNote: (destId: string, noteId: string, text: string) => boolean;
+  onDeleteFieldNote: (destId: string, noteId: string) => void;
   onViewOnMap: (id: string) => void;
 }
 
 export function DestinationDrawer({
   destination,
+  currentUser,
   reviews,
   onClose,
   isBookmarked,
@@ -38,12 +48,15 @@ export function DestinationDrawer({
   isVerified,
   onVerify,
   onAddFieldNote,
+  onEditFieldNote,
+  onDeleteFieldNote,
   onViewOnMap,
 }: DestinationDrawerProps) {
   useModalBehavior(Boolean(destination), onClose);
 
-  const [author, setAuthor] = useState('');
   const [noteText, setNoteText] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState('');
   const [noteError, setNoteError] = useState('');
   const [noteSubmitted, setNoteSubmitted] = useState(false);
 
@@ -67,11 +80,25 @@ export function DestinationDrawer({
       setNoteError(check.error ?? 'Write a helpful field note (at least 10 characters).');
       return;
     }
-    onAddFieldNote(destination.id, author.trim() || 'Fellow Traveller', noteText.trim());
-    setAuthor('');
+    const ok = onAddFieldNote(destination.id, noteText.trim());
+    if (!ok) return;
     setNoteText('');
     setNoteSubmitted(true);
     setTimeout(() => setNoteSubmitted(false), 3000);
+  };
+
+  const handleSaveEditedNote = (noteId: string) => {
+    setNoteError('');
+    const check = isMeaningfulText(editingNoteText, 10, 'Field note');
+    if (!check.valid) {
+      setNoteError(check.error ?? 'Write a helpful field note (at least 10 characters).');
+      return;
+    }
+    const ok = onEditFieldNote(destination.id, noteId, editingNoteText.trim());
+    if (ok) {
+      setEditingNoteId(null);
+      setEditingNoteText('');
+    }
   };
 
   const safetyRows = [
@@ -330,7 +357,13 @@ export function DestinationDrawer({
                     <p className="mt-2 text-sm leading-relaxed text-[#292524]">{rev.comment}</p>
                     <p className="mt-1.5 text-[11px] text-[#78716C]">
                       Self-reported visit date: {rev.visitDate} (not independently verified)
-                      {rev.evidenceSummary ? ' · Evidence reviewed by moderator' : ''}
+                      {rev.evidenceAuthenticated
+                        ? ' · Evidence independently authenticated'
+                        : rev.evidenceStatus === 'moderator_reviewed'
+                          ? ' · Evidence reviewed by moderator – authenticity not independently verified'
+                          : rev.evidenceSummary
+                            ? ' · Evidence submitted – authenticity not independently verified'
+                            : ''}
                     </p>
                   </article>
                 ))}
@@ -343,42 +376,118 @@ export function DestinationDrawer({
               Community Field Notes
             </h3>
             <div className="mt-4 space-y-4">
-              {destination.fieldNotes.map((note) => (
-                <article key={note.id} className="border-b border-[#E6E0D5] pb-4 last:border-b-0">
-                  <div className="flex items-center justify-between text-xs text-[#57534E]">
-                    <span>
-                      <strong className="font-medium text-[#1C1917]">{note.author}</strong> · {note.date}
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                      <ThumbsUp className="h-3 w-3" />
-                      {note.helpful}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-sm leading-relaxed text-[#292524]">{note.text}</p>
-                </article>
-              ))}
+              {destination.fieldNotes.map((note) => {
+                const canManage = canManageFieldNote(currentUser, note);
+                const isEditingThis = editingNoteId === note.id;
+                const badgeLabel =
+                  note.authorKind === 'guest'
+                    ? 'Guest contribution'
+                    : note.authorKind === 'legacy'
+                      ? 'Legacy / unknown author'
+                      : note.authorKind === 'sample'
+                        ? 'Sample entry'
+                        : 'Account member';
+                return (
+                  <article key={note.id} className="border-b border-[#E6E0D5] pb-4 last:border-b-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534E]">
+                      <span>
+                        <strong className="font-medium text-[#1C1917]">{note.author}</strong>{' '}
+                        <span className="text-[11px] text-[#78716C]">({badgeLabel})</span> ·{' '}
+                        {formatDisplayTimestamp(note.date)}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        {canManage && !isEditingThis && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoteId(note.id);
+                                setEditingNoteText(note.text);
+                                setNoteError('');
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1E3A5F] hover:underline"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteFieldNote(destination.id, note.id)}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8C2D2D] hover:underline"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Delete
+                            </button>
+                          </>
+                        )}
+                        <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                          <ThumbsUp className="h-3 w-3" />
+                          {note.helpful}
+                        </span>
+                      </div>
+                    </div>
+
+                    {isEditingThis ? (
+                      <div className="mt-2 space-y-2">
+                        <textarea
+                          rows={2}
+                          value={editingNoteText}
+                          onChange={(e) => setEditingNoteText(e.target.value)}
+                          aria-label="Edit your field note"
+                          className="w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm text-[#1C1917] focus:border-[#1E3A5F] focus:outline-none"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEditedNote(note.id)}
+                            className="rounded-md bg-[#1E3A5F] px-3 py-1 text-xs font-medium text-[#FAF8F4]"
+                          >
+                            Save changes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNoteId(null);
+                              setEditingNoteText('');
+                            }}
+                            className="rounded-md border border-[#D6CEBE] px-3 py-1 text-xs font-medium text-[#57534E]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-sm leading-relaxed text-[#292524]">{note.text}</p>
+                    )}
+                  </article>
+                );
+              })}
             </div>
 
             <form onSubmit={handleSubmitNote} className="mt-6 rounded-lg bg-[#F2EFE9] p-5">
               <p className="text-sm font-medium text-[#1C1917]">Add a traveller field note</p>
               <p className="mt-1 text-xs text-[#57534E]">
-                Share trail timing or local access tips (min. 10 characters).
+                {currentUser ? (
+                  <>
+                    Posting as <strong className="text-[#1C1917]">{currentUser.name}</strong>{' '}
+                    (bound to your account ID — you can edit or delete only your own notes).
+                  </>
+                ) : (
+                  <>
+                    Posting as <strong className="text-[#1C1917]">Guest Contribution</strong>{' '}
+                    (guests cannot impersonate registered members).
+                  </>
+                )}
               </p>
-              <input
-                type="text"
-                value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-                placeholder="Your name (optional)"
-                className="mt-3 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm text-[#1C1917] placeholder:text-[#78716C] focus:border-[#1E3A5F] focus:outline-none"
-              />
               <textarea
                 rows={3}
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
                 minLength={10}
-                placeholder="What should the next traveller know before visiting?"
+                placeholder="What should the next traveller know before visiting? (min. 10 characters)"
+                aria-label="Field note text"
                 required
-                className="mt-2.5 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm text-[#1C1917] placeholder:text-[#78716C] focus:border-[#1E3A5F] focus:outline-none"
+                className="mt-3 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm text-[#1C1917] placeholder:text-[#78716C] focus:border-[#1E3A5F] focus:outline-none"
               />
               {noteError && (
                 <p role="alert" className="mt-2 text-xs text-[#8C2D2D]">

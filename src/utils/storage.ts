@@ -78,13 +78,54 @@ export function safeLoadArrayRecovering<T>(
   }
 }
 
-export function safeSaveJson<T>(key: string, value: T): boolean {
+export interface StorageSaveResult {
+  ok: boolean;
+  error: string | null;
+}
+
+export function safeSaveJson<T>(key: string, value: T): StorageSaveResult {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return {
+        ok: false,
+        error: `Browser localStorage is unavailable; "${key}" could not be saved.`,
+      };
+    }
     window.localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch {
-    return false;
+    return { ok: true, error: null };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'Storage write failed';
+    return {
+      ok: false,
+      error: `Failed to save "${key}" to browser localStorage (${detail}). Changes were not persisted.`,
+    };
   }
+}
+
+export function persistMultipleJson(
+  entries: Array<{ key: string; value: unknown }>,
+): { ok: boolean; failedKeys: string[]; error: string | null } {
+  const failedKeys: string[] = [];
+  const errors: string[] = [];
+  for (const entry of entries) {
+    const res = safeSaveJson(entry.key, entry.value);
+    if (!res.ok) {
+      failedKeys.push(entry.key);
+      if (res.error) errors.push(res.error);
+    }
+  }
+  if (failedKeys.length > 0) {
+    const partialNote =
+      failedKeys.length < entries.length
+        ? ` Partial save occurred (${entries.length - failedKeys.length}/${entries.length} keys written).`
+        : '';
+    return {
+      ok: false,
+      failedKeys,
+      error: `${errors[0]}${partialNote}`,
+    };
+  }
+  return { ok: true, failedKeys: [], error: null };
 }
 
 export function safeRemoveKey(key: string): void {

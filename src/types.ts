@@ -23,12 +23,28 @@ export interface SafetyMetrics {
   emergencyContact: string;
 }
 
+export type FieldNoteAuthorKind = 'account' | 'guest' | 'legacy' | 'sample';
+
 export interface FieldNote {
   id: string;
+  authorId: string | null;
   author: string;
+  authorKind: FieldNoteAuthorKind;
   date: string;
+  editedAt?: string;
   text: string;
   helpful: number;
+}
+
+export interface AlertModerationHistoryEntry {
+  id: string;
+  moderatorId: string;
+  moderatorName: string;
+  moderatorRole: 'super_admin' | 'govt_admin';
+  previousStatus: 'Pending Review' | 'Approved' | 'Rejected';
+  newStatus: 'Pending Review' | 'Approved' | 'Rejected';
+  note: string;
+  timestamp: string;
 }
 
 export interface Destination {
@@ -77,7 +93,8 @@ export interface SafetyAlert {
   moderatorNote?: string;
   moderatedBy?: string;
   reportedAt: string;
-  expiresAt?: string; // Optional ISO timestamp after which the alert stops appearing publicly
+  expiresAt?: string; // ISO timestamp after which the alert stops appearing publicly
+  moderationHistory: AlertModerationHistoryEntry[];
 }
 
 export interface QuizQuestion {

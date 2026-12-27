@@ -153,10 +153,12 @@ export function ReviewerDashboard({
         visitDate,
         comment: comment.trim(),
         evidenceSummary: evidenceSummary.trim() || undefined,
+        evidenceStatus: evidenceSummary.trim() ? 'submitted' : 'none',
         evidenceAuthenticated: false,
         photoCount: Math.max(0, Number.parseInt(photoCount, 10) || 0),
         status: 'Pending Review',
         updatedAt: timestampIso,
+        history: existing.history ?? [],
       });
       resetForm();
       setSavedMsg('Review updated and returned to Pending Review for moderation.');
@@ -174,10 +176,12 @@ export function ReviewerDashboard({
       visitDate,
       comment: comment.trim(),
       evidenceSummary: evidenceSummary.trim() || undefined,
+      evidenceStatus: evidenceSummary.trim() ? 'submitted' : 'none',
       evidenceAuthenticated: false,
       photoCount: Math.max(0, Number.parseInt(photoCount, 10) || 0),
       status: 'Pending Review',
       createdAt: timestampIso,
+      history: [],
     });
 
     resetForm();

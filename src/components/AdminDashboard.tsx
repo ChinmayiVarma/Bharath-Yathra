@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ShieldCheck, Check, X, AlertTriangle, Users, MessageSquare, RotateCcw } from 'lucide-react';
-import type { SafetyAlert } from '../types';
+import type { Destination, SafetyAlert } from '../types';
 import type {
   DestinationSubmission,
   GovtAdminRequest,
@@ -13,6 +13,9 @@ import {
   canModerateAlert,
   canModerateDestination,
   canModerateOwnSubmission,
+  canModerateReview,
+  canTransitionAlertStatus,
+  canTransitionReviewStatus,
   canTransitionSubmissionStatus,
   formatDisplayTimestamp,
   isAlertExpired,
@@ -20,6 +23,7 @@ import {
 
 interface AdminDashboardProps {
   user: UserAccount;
+  destinations: Destination[];
   submissions: DestinationSubmission[];
   reviews: ReviewSubmission[];
   alerts: SafetyAlert[];
@@ -36,6 +40,7 @@ type AdminTab = 'submissions' | 'reviews' | 'safety' | 'govt';
 
 export function AdminDashboard({
   user,
+  destinations,
   submissions,
   reviews,
   alerts,
@@ -54,16 +59,22 @@ export function AdminDashboard({
   const [error, setError] = useState('');
 
   const superAdminAllowed = canManageGovtAdmins(user);
+  const destStateMap = new Map(destinations.map((d) => [d.id, d.state]));
 
   const visibleSubmissions = submissions.filter(
     (s) => superAdminAllowed || canModerateDestination(user, s.state),
   );
+  const visibleReviews = reviews.filter((r) => {
+    if (superAdminAllowed) return true;
+    const state = destStateMap.get(r.destinationId);
+    return state ? canModerateReview(user, state) : false;
+  });
   const visibleAlerts = alerts.filter(
     (a) => superAdminAllowed || canModerateAlert(user, a.state),
   );
 
   const pendingSubs = visibleSubmissions.filter((s) => s.status === 'Pending Review').length;
-  const pendingRevs = reviews.filter((r) => r.status === 'Pending Review').length;
+  const pendingRevs = visibleReviews.filter((r) => r.status === 'Pending Review').length;
   const pendingAlerts = visibleAlerts.filter((a) => a.status === 'Pending Review').length;
   const pendingGovt = govtRequests.filter((g) => g.status === 'Pending Approval').length;
 
@@ -91,8 +102,14 @@ export function AdminDashboard({
   };
 
   const handleRevAction = (rev: ReviewSubmission, status: SubmissionStatus) => {
-    if (rev.status === status) {
-      setError(`Duplicate action ignored: review is already "${status}".`);
+    const destState = destStateMap.get(rev.destinationId);
+    if (!superAdminAllowed && (!destState || !canModerateReview(user, destState))) {
+      setError(`Your jurisdiction cannot moderate reviews for ${rev.destinationName}.`);
+      return;
+    }
+    const transitionCheck = canTransitionReviewStatus(rev.status, status);
+    if (!transitionCheck.allowed) {
+      setError(transitionCheck.error ?? 'Invalid review moderation transition.');
       return;
     }
     if (status === 'Approved' && !canModerateOwnSubmission(user, rev.authorId)) {
@@ -109,8 +126,9 @@ export function AdminDashboard({
   };
 
   const handleAlertAction = (alert: SafetyAlert, status: 'Approved' | 'Rejected') => {
-    if (alert.status === status) {
-      setError(`Duplicate action ignored: advisory is already "${status}".`);
+    const transitionCheck = canTransitionAlertStatus(alert.status, status);
+    if (!transitionCheck.allowed) {
+      setError(transitionCheck.error ?? 'Invalid alert moderation transition.');
       return;
     }
     if (
@@ -209,7 +227,7 @@ export function AdminDashboard({
             tab === 'reviews' ? 'bg-white text-[#1C1917] shadow-xs' : 'text-[#57534E]'
           }`}
         >
-          Reviews ({reviews.length})
+          Reviews ({visibleReviews.length})
         </button>
         <button
           type="button"
@@ -364,64 +382,95 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* Review Moderation */}
+      {/* Review Moderation (Jurisdiction-gated with immutable history) */}
       {tab === 'reviews' && (
         <div className="mt-8 space-y-4">
-          {reviews.map((rev) => {
-            const isOwnReview = rev.authorId === user.id;
-            return (
-              <article key={rev.id} className="rounded-lg border border-[#E6E0D5] bg-white p-5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
-                      <MessageSquare className="h-3.5 w-3.5" />
-                      <strong className="text-[#1C1917]">{rev.authorName}</strong>
-                      <span>({rev.tier === 'verified' ? 'Verified Reviewer (Sim)' : 'Basic Reviewer'})</span>
-                      <span>· {rev.destinationName}</span>
-                      <span>· {rev.rating}/5</span>
-                      <span>· Visit date: {rev.visitDate} (self-reported)</span>
-                    </p>
-                    <p className="mt-2 text-sm text-[#292524]">{rev.comment}</p>
-                    {rev.evidenceSummary && (
-                      <p className="mt-1 text-xs text-[#8A5A18]">
-                        Evidence (pending manual check — not verified): {rev.evidenceSummary}
+          {visibleReviews.length === 0 ? (
+            <p className="py-10 text-center text-sm text-[#57534E]">
+              No reviews fall within your assigned canonical state jurisdiction.
+            </p>
+          ) : (
+            visibleReviews.map((rev) => {
+              const isOwnReview = rev.authorId === user.id;
+              const destState = destStateMap.get(rev.destinationId) ?? 'Unknown state';
+              const canApprove =
+                !isOwnReview && canTransitionReviewStatus(rev.status, 'Approved').allowed;
+              const canReject = canTransitionReviewStatus(rev.status, 'Rejected').allowed;
+              return (
+                <article key={rev.id} className="rounded-lg border border-[#E6E0D5] bg-white p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <strong className="text-[#1C1917]">{rev.authorName}</strong>
+                        <span>({rev.tier === 'verified' ? 'Verified Reviewer (Sim)' : 'Basic Reviewer'})</span>
+                        <span>· {rev.destinationName} ({destState})</span>
+                        <span>· {rev.rating}/5</span>
+                        <span>· Visit date: {rev.visitDate} (self-reported)</span>
                       </p>
-                    )}
+                      <p className="mt-2 text-sm text-[#292524]">{rev.comment}</p>
+                      {rev.evidenceSummary && (
+                        <p className="mt-1 text-xs text-[#8A5A18]">
+                          {rev.evidenceStatus === 'moderator_reviewed'
+                            ? 'Evidence reviewed by moderator – authenticity not independently verified: '
+                            : 'Evidence submitted – authenticity not independently verified: '}
+                          {rev.evidenceSummary}
+                        </p>
+                      )}
+                    </div>
+                    <span className="font-mono text-xs text-[#1E3A5F]">{rev.status}</span>
                   </div>
-                  <span className="font-mono text-xs text-[#1E3A5F]">{rev.status}</span>
-                </div>
-                <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <input
-                    type="text"
-                    value={reviewNoteDrafts[rev.id] ?? ''}
-                    onChange={(e) =>
-                      setReviewNoteDrafts((prev) => ({ ...prev, [rev.id]: e.target.value }))
-                    }
-                    placeholder="Reason if rejecting review..."
-                    aria-label={`Moderation reason for review by ${rev.authorName}`}
-                    className="flex-1 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-1.5 text-xs"
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={isOwnReview}
-                      onClick={() => handleRevAction(rev, 'Approved')}
-                      className="rounded-md bg-[#1B4D3E] px-3 py-1.5 text-xs font-medium text-[#FAF8F4] disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      Approve Review
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRevAction(rev, 'Rejected')}
-                      className="rounded-md border border-[#D6CEBE] px-3 py-1.5 text-xs font-medium text-[#8C2D2D]"
-                    >
-                      Reject
-                    </button>
+
+                  {rev.history && rev.history.length > 0 && (
+                    <details className="mt-3 text-xs text-[#57534E]">
+                      <summary className="cursor-pointer font-medium hover:text-[#1C1917]">
+                        Moderation History ({rev.history.length})
+                      </summary>
+                      <ul className="mt-1.5 space-y-1 border-l border-[#DED8CC] pl-3">
+                        {rev.history.map((h) => (
+                          <li key={h.id}>
+                            <strong>{h.previousStatus} → {h.newStatus}</strong>: {h.note} (
+                            {h.moderatorName}, {h.moderatorRole}, {formatDisplayTimestamp(h.timestamp)})
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+
+                  <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <input
+                      type="text"
+                      value={reviewNoteDrafts[rev.id] ?? ''}
+                      onChange={(e) =>
+                        setReviewNoteDrafts((prev) => ({ ...prev, [rev.id]: e.target.value }))
+                      }
+                      placeholder="Moderation note (required if rejecting review)..."
+                      aria-label={`Moderation reason for review by ${rev.authorName}`}
+                      className="flex-1 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-1.5 text-xs"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={!canApprove}
+                        onClick={() => handleRevAction(rev, 'Approved')}
+                        className="rounded-md bg-[#1B4D3E] px-3 py-1.5 text-xs font-medium text-[#FAF8F4] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        Approve Review
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canReject}
+                        onClick={() => handleRevAction(rev, 'Rejected')}
+                        className="rounded-md border border-[#D6CEBE] px-3 py-1.5 text-xs font-medium text-[#8C2D2D] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        Reject
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </article>
-            );
-          })}
+                </article>
+              );
+            })
+          )}
         </div>
       )}
 
@@ -449,9 +498,9 @@ export function AdminDashboard({
                         <span>
                           ·{' '}
                           {alert.sourceType === 'sample'
-                            ? 'Sample Demo'
+                            ? 'Sample Demo Advisory'
                             : alert.sourceType === 'official_demo'
-                              ? 'Moderator Notice (Demo)'
+                              ? 'Moderator Notice (Demo — Not Official Govt)'
                               : 'Community Report (Unverified until Approved)'}
                         </span>
                       </p>
@@ -468,6 +517,22 @@ export function AdminDashboard({
                     </span>
                   </div>
 
+                  {alert.moderationHistory && alert.moderationHistory.length > 0 && (
+                    <details className="mt-3 text-xs text-[#57534E]">
+                      <summary className="cursor-pointer font-medium hover:text-[#1C1917]">
+                        Moderation History ({alert.moderationHistory.length})
+                      </summary>
+                      <ul className="mt-1.5 space-y-1 border-l border-[#DED8CC] pl-3">
+                        {alert.moderationHistory.map((h) => (
+                          <li key={h.id}>
+                            <strong>{h.previousStatus} → {h.newStatus}</strong>: {h.note} (
+                            {h.moderatorName}, {h.moderatorRole}, {formatDisplayTimestamp(h.timestamp)})
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+
                   <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <input
                       type="text"
@@ -480,17 +545,19 @@ export function AdminDashboard({
                       className="flex-1 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-1.5 text-xs"
                     />
                     <div className="flex flex-wrap gap-2">
-                      {alert.status !== 'Approved' && (
+                      {canTransitionAlertStatus(alert.status, 'Approved').allowed && (
                         <button
                           type="button"
                           disabled={isOwnCommunityAlert}
                           onClick={() => handleAlertAction(alert, 'Approved')}
                           className="rounded-md bg-[#1B4D3E] px-3 py-1.5 text-xs font-medium text-[#FAF8F4] disabled:cursor-not-allowed disabled:opacity-45"
                         >
-                          Approve as Community Alert
+                          {alert.sourceType === 'official_demo'
+                            ? 'Approve Demo Notice'
+                            : 'Approve as Community Alert'}
                         </button>
                       )}
-                      {alert.status !== 'Rejected' && (
+                      {canTransitionAlertStatus(alert.status, 'Rejected').allowed && (
                         <button
                           type="button"
                           onClick={() => handleAlertAction(alert, 'Rejected')}

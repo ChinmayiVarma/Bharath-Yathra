@@ -66,7 +66,9 @@ export const INITIAL_DESTINATIONS: Destination[] = [
     fieldNotes: [
       {
         id: 'fn-1',
+        authorId: null,
         author: 'Sample Field Note',
+        authorKind: 'sample',
         date: 'Demo Entry',
         text: 'Early morning visits help avoid midday heat along the exposed stone fort walls. Verify current access hours locally.',
         helpful: 0,
@@ -124,7 +126,9 @@ export const INITIAL_DESTINATIONS: Destination[] = [
     fieldNotes: [
       {
         id: 'fn-2',
+        authorId: null,
         author: 'Sample Field Note',
+        authorKind: 'sample',
         date: 'Demo Entry',
         text: 'Morning light creates sharp geometric contrast along the west steps.',
         helpful: 0,
@@ -183,7 +187,9 @@ export const INITIAL_DESTINATIONS: Destination[] = [
     fieldNotes: [
       {
         id: 'fn-3',
+        authorId: null,
         author: 'Sample Field Note',
+        authorKind: 'sample',
         date: 'Demo Entry',
         text: 'Confirm permit approval timelines prior to booking inter-district transit.',
         helpful: 0,
@@ -241,7 +247,9 @@ export const INITIAL_DESTINATIONS: Destination[] = [
     fieldNotes: [
       {
         id: 'fn-4',
+        authorId: null,
         author: 'Sample Field Note',
+        authorKind: 'sample',
         date: 'Demo Entry',
         text: 'Pair the monolithic Nandi stop with the main temple complex in the morning.',
         helpful: 0,
@@ -299,7 +307,9 @@ export const INITIAL_DESTINATIONS: Destination[] = [
     fieldNotes: [
       {
         id: 'fn-5',
+        authorId: null,
         author: 'Sample Field Note',
+        authorKind: 'sample',
         date: 'Demo Entry',
         text: 'Local naturalist guides provide valuable context on crater geology and birdlife.',
         helpful: 0,
@@ -357,7 +367,9 @@ export const INITIAL_DESTINATIONS: Destination[] = [
     fieldNotes: [
       {
         id: 'fn-6',
+        authorId: null,
         author: 'Sample Field Note',
+        authorKind: 'sample',
         date: 'Demo Entry',
         text: 'Strong marine winds carry salt spray; protect camera gear when walking near the tip.',
         helpful: 0,
@@ -414,7 +426,9 @@ export const INITIAL_DESTINATIONS: Destination[] = [
     fieldNotes: [
       {
         id: 'fn-7',
+        authorId: null,
         author: 'Sample Field Note',
+        authorKind: 'sample',
         date: 'Demo Entry',
         text: 'Bicycles are convenient for quiet village embankments between Satras.',
         helpful: 0,
@@ -471,7 +485,9 @@ export const INITIAL_DESTINATIONS: Destination[] = [
     fieldNotes: [
       {
         id: 'fn-8',
+        authorId: null,
         author: 'Sample Field Note',
+        authorKind: 'sample',
         date: 'Demo Entry',
         text: 'Late afternoon light warms the red sandstone cliff face above the lake.',
         helpful: 0,
@@ -495,6 +511,7 @@ export const INITIAL_SAFETY_ALERTS: SafetyAlert[] = [
     sourceType: 'sample',
     status: 'Approved',
     reportedAt: 'Demo entry',
+    moderationHistory: [],
   },
   {
     id: 'al-sample-2',
@@ -510,5 +527,6 @@ export const INITIAL_SAFETY_ALERTS: SafetyAlert[] = [
     sourceType: 'sample',
     status: 'Approved',
     reportedAt: 'Demo entry',
+    moderationHistory: [],
   },
 ];

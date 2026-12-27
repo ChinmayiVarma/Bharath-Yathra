@@ -182,10 +182,12 @@ export const INITIAL_REVIEWS: ReviewSubmission[] = [
     comment:
       'Sample review illustrating how visit-evidenced entries appear in the moderation ledger prior to publication.',
     evidenceSummary: 'Entry receipt reference (pending moderator verification)',
+    evidenceStatus: 'submitted',
     evidenceAuthenticated: false,
     photoCount: 2,
     status: 'Pending Review',
     createdAt: 'Demo entry',
+    history: [],
   },
   {
     id: 'rev-sample-2',
@@ -198,10 +200,12 @@ export const INITIAL_REVIEWS: ReviewSubmission[] = [
     visitDate: '2026-12-21',
     comment:
       'Sample basic review recommending morning arrivals and checking local coastal checkpoint hours.',
+    evidenceStatus: 'none',
     evidenceAuthenticated: false,
     photoCount: 0,
     status: 'Pending Review',
     createdAt: 'Demo entry',
+    history: [],
   },
 ];
 

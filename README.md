@@ -30,8 +30,8 @@ The homepage (`src/components/HomeView.tsx`) introduces the platform, lets guest
 5. **Admins / Moderators** (`Demo Moderator Sandbox` · `Approved Government / Tourism Admin`)
    - Protected workspace with centralized UI and handler permission helpers (`src/utils/permissions.ts`).
    - Public self-service Super Admin claim forms have been **removed**. A clearly labelled **Demo Moderator Sandbox** (`demo-sandbox@local.invalid`) lets reviewers inspect moderation queues in this frontend prototype without mimicking real authentication or conferring backend privileges.
-   - Ordinary users cannot self-register as Government Admins. Requests require a **canonical Indian State/UT** jurisdiction, bind strictly to a **stable account ID** (never auto-granted by email string alone), and require explicit Super Admin approval. Jurisdiction restrictions use exact canonical matching (rejecting partial or single-character substrings) and govern both destination and safety-alert moderation.
-   - Self-approval is blocked on submissions, reviews, and community alerts; rejecting or requesting changes on a previously approved destination immediately removes it from public discovery while preserving moderation history.
+   - Ordinary users cannot self-register as Government Admins. Requests require a **canonical Indian State/UT** jurisdiction, bind strictly to a **stable account ID** (never auto-granted by email string alone), and require explicit Super Admin approval. Jurisdiction restrictions use exact canonical matching (rejecting partial or single-character substrings) and govern destination, safety-alert, **and review** moderation.
+   - Self-approval is blocked on submissions, reviews, and community alerts; explicit transition rules block duplicate or invalid actions; rejecting or requesting changes on a previously approved destination immediately removes it from public discovery while preserving immutable moderation history across submissions, reviews, and safety alerts.
 
 ### Safety, Content & Asset Accuracy Policy
 
@@ -40,8 +40,10 @@ The homepage (`src/components/HomeView.tsx`) introduces the platform, lets guest
 - The SVG map (`src/components/AtlasMapView.tsx`) is explicitly labelled as an **illustrative vector outline** (not an official Survey of India boundary map).
 - Auto-generated numeric safety scores (e.g., `82`) and invented local hospitals/contacts have been removed. Unverified safety fields display **`Not yet verified`** / **`Information unavailable`**, paired only with India's official emergency numbers (`112` National Emergency · `1363` Tourist Helpline).
 - Approving destination content **never** automatically marks the destination safe.
-- **Safety alerts** require an authenticated account, block impersonation phrasing (`hasAuthorityImpersonation`), enter a `Pending Review` (`Unverified — Pending Moderation`) queue before appearing publicly, support optional expiry durations (`expiresAt`), and clearly distinguish sample demo advisories, approved community reports, and demo moderator notices with source and formatted date.
-- **Storage migration & IDs:** Existing `_v2` localStorage data migrates non-destructively when `_v3` keys are absent (legacy global progress moves into the isolated `'guest'` bucket so it never leaks into registered accounts). New entity IDs use `crypto.randomUUID()` and timestamps use ISO-8601 strings.
+- **Safety alerts** require an authenticated account, block impersonation phrasing (`hasAuthorityImpersonation`), enter a `Pending Review` (`Unverified — Pending Moderation`) queue before appearing publicly, enforce **required future expiry dates up to 180 days** (rejecting missing/invalid/past/over-limit dates rather than silently making them non-expiring), exclude expired alerts from public display, maintain immutable `moderationHistory`, and clearly distinguish sample demo advisories, approved community reports, and demo moderator notices (never claiming official government verification).
+- **Field notes** bind signed-in notes to the authenticated `authorId` (`authorKind: 'account'`), label guest notes strictly as `Guest Contribution` (no free-text impersonation), allow edit/delete strictly by the owning account inside the handler, and safely preserve pre-existing unowned records as `legacy` (or `sample` for seeded notes).
+- **Evidence & photo previews:** Review evidence distinguishes submitted vs. moderator-reviewed status and explicitly warns that authenticity is **not independently verified** in this prototype. Contributor local photo previews (`ContributorDashboard`) validate JPG/JPEG/PNG/WebP ≤ 5 MB with `URL.createObjectURL` cleanup and are never stored as base64 in `localStorage`.
+- **Storage error handling & migration:** `safeSaveJson` returns `{ ok, error }` and `persistMultipleJson` reports partial write failures; critical handlers never show success messages if persistence fails. Existing `_v2` localStorage data migrates non-destructively when `_v3` keys are absent (legacy global progress moves into the isolated `'guest'` bucket so it never leaks into registered accounts). New entity IDs use `crypto.randomUUID()` and timestamps use ISO-8601 strings.
 
 ### Preserved Interactive Features
 
@@ -80,9 +82,10 @@ npm install
 npm run dev
 ```
 
-Type-check and build:
+Type-check, test, and build:
 
 ```bash
 npm run lint
+npm test
 npm run build
 ```

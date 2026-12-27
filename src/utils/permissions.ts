@@ -66,6 +66,150 @@ export function canTransitionSubmissionStatus(
   return { allowed: true };
 }
 
+export const ALLOWED_REVIEW_TRANSITIONS: Record<SubmissionStatus, readonly SubmissionStatus[]> = {
+  'Pending Review': ['Approved', 'Rejected'],
+  Approved: ['Rejected'],
+  Rejected: [], // Returns to Pending Review only via authorized owner edit/resubmission
+  'Changes Requested': ['Approved', 'Rejected'],
+};
+
+export function canTransitionReviewStatus(
+  from: SubmissionStatus,
+  to: SubmissionStatus,
+): { allowed: boolean; error?: string } {
+  if (from === to) {
+    return {
+      allowed: false,
+      error: `Duplicate moderation action ignored: review is already "${from}".`,
+    };
+  }
+  const allowedTargets = ALLOWED_REVIEW_TRANSITIONS[from] ?? [];
+  if (!allowedTargets.includes(to)) {
+    return {
+      allowed: false,
+      error: `Invalid review status transition from "${from}" to "${to}".`,
+    };
+  }
+  return { allowed: true };
+}
+
+export const ALLOWED_ALERT_TRANSITIONS: Record<
+  'Pending Review' | 'Approved' | 'Rejected',
+  readonly ('Pending Review' | 'Approved' | 'Rejected')[]
+> = {
+  'Pending Review': ['Approved', 'Rejected'],
+  Approved: ['Rejected'],
+  Rejected: [], // Prevents silent re-approval of rejected alerts
+};
+
+export function canTransitionAlertStatus(
+  from: 'Pending Review' | 'Approved' | 'Rejected',
+  to: 'Pending Review' | 'Approved' | 'Rejected',
+): { allowed: boolean; error?: string } {
+  if (from === to) {
+    return {
+      allowed: false,
+      error: `Duplicate moderation action ignored: safety alert is already "${from}".`,
+    };
+  }
+  const allowedTargets = ALLOWED_ALERT_TRANSITIONS[from] ?? [];
+  if (!allowedTargets.includes(to)) {
+    return {
+      allowed: false,
+      error: `Invalid alert status transition from "${from}" to "${to}".`,
+    };
+  }
+  return { allowed: true };
+}
+
+export const MAX_ALERT_EXPIRY_DAYS = 180;
+
+export function validateAlertExpiry(
+  expiryInput: string | number | undefined,
+  options?: { nowMs?: number; maxDays?: number },
+): { valid: boolean; expiresAt?: string; error?: string } {
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxDays = options?.maxDays ?? MAX_ALERT_EXPIRY_DAYS;
+
+  if (expiryInput === undefined || expiryInput === null || String(expiryInput).trim() === '') {
+    return {
+      valid: false,
+      error: `Select a valid expiry date or duration between 1 and ${maxDays} days.`,
+    };
+  }
+
+  let expiryMs: number;
+  if (typeof expiryInput === 'number') {
+    if (!Number.isFinite(expiryInput) || expiryInput <= 0) {
+      return { valid: false, error: `Expiry duration must be between 1 and ${maxDays} days.` };
+    }
+    expiryMs = nowMs + expiryInput * 24 * 60 * 60 * 1000;
+  } else {
+    const trimmed = expiryInput.trim();
+    // If numeric day string passed from dropdown
+    if (/^\d+$/.test(trimmed)) {
+      const days = Number.parseInt(trimmed, 10);
+      if (days < 1 || days > maxDays) {
+        return { valid: false, error: `Expiry duration must be between 1 and ${maxDays} days.` };
+      }
+      expiryMs = nowMs + days * 24 * 60 * 60 * 1000;
+    } else {
+      expiryMs = Date.parse(trimmed);
+      if (!Number.isFinite(expiryMs)) {
+        return { valid: false, error: 'Expiry date is invalid. Enter a valid future date.' };
+      }
+      // For date-only inputs (YYYY-MM-DD), treat expiry as end of that UTC day
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        expiryMs += 24 * 60 * 60 * 1000 - 1;
+      }
+    }
+  }
+
+  if (expiryMs <= nowMs) {
+    return { valid: false, error: 'Expiry date must be in the future for newly submitted alerts.' };
+  }
+
+  const maxMs = nowMs + maxDays * 24 * 60 * 60 * 1000;
+  if (expiryMs > maxMs) {
+    return {
+      valid: false,
+      error: `Expiry date cannot exceed ${maxDays} days from submission.`,
+    };
+  }
+
+  return { valid: true, expiresAt: new Date(expiryMs).toISOString() };
+}
+
+export const ALLOWED_PHOTO_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
+export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export function validatePhotoFile(file: {
+  name: string;
+  type: string;
+  size: number;
+}): { valid: boolean; error?: string } {
+  const mimeOk = ALLOWED_PHOTO_MIME_TYPES.has(file.type.toLowerCase());
+  const extOk = /\.(jpe?g|png|webp)$/i.test(file.name);
+  if (!mimeOk && !extOk) {
+    return { valid: false, error: `"${file.name}" is unsupported. Choose JPG, JPEG, PNG, or WebP.` };
+  }
+  if (file.size <= 0) {
+    return { valid: false, error: `"${file.name}" appears to be empty.` };
+  }
+  if (file.size > MAX_PHOTO_SIZE_BYTES) {
+    return {
+      valid: false,
+      error: `"${file.name}" exceeds the 5 MB limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`,
+    };
+  }
+  return { valid: true };
+}
+
 export const INDIAN_STATES_AND_UTS: readonly string[] = [
   'Andhra Pradesh',
   'Arunachal Pradesh',
@@ -209,6 +353,26 @@ export function canModerateAlert(
   alertState: string,
 ): boolean {
   return canModerateDestination(user, alertState);
+}
+
+export function canModerateReview(
+  user: UserAccount | null,
+  destinationState: string,
+): boolean {
+  return canModerateDestination(user, destinationState);
+}
+
+export function canManageFieldNote(
+  user: UserAccount | null,
+  note: { authorId: string | null; authorKind?: string },
+): boolean {
+  return Boolean(
+    user &&
+      note.authorKind === 'account' &&
+      typeof note.authorId === 'string' &&
+      note.authorId.length > 0 &&
+      note.authorId === user.id,
+  );
 }
 
 export function canEditOwnSubmission(
