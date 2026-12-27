@@ -58,7 +58,7 @@ export function StudentDashboard({
           ) : (
             <div className="inline-flex items-center gap-1.5 font-mono text-xs text-[#1B4D3E] whitespace-nowrap shrink-0">
               <CheckCircle2 className="h-4 w-4" />
-              Ref: {user.verifications.studentRef ?? 'SIM-VERIFIED'}
+              Simulated Ref: {user.verifications.studentRef ?? 'SIM-STU'}
             </div>
           )}
         </div>

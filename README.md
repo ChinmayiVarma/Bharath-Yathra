@@ -1,67 +1,69 @@
 # Bharat Yathra (Bharath-Yathra)
 
-A community-driven tourism discovery platform to explore India's lesser-known destinations, cultural heritage, and local attractions through verified user contributions, interactive maps, safety assessments, and gamified learning.
+A community-driven tourism discovery platform to explore India's lesser-known destinations, cultural heritage, and local attractions through moderated user contributions, interactive maps, honest safety checklists, and gamified learning.
 
 ---
 
 ## Architecture Overview
 
-Bharat Yathra uses a **single-account, multiple-role** frontend architecture built with React, TypeScript, Vite, and Tailwind CSS v4.
+Bharat Yathra uses a **single-account, multiple-role** frontend prototype built with React, TypeScript, Vite, and Tailwind CSS v4.
+
+> **Prototype Boundary:** Frontend authentication, role checks, and `localStorage` persistence are **not** a substitute for server-side authentication, database-enforced RBAC, or real identity verification APIs. Browser `localStorage` is **not** a secure database.
 
 ### Entry Experience & User Categories
 
-The homepage (`src/components/HomeView.tsx`) introduces the platform, lets guests **Explore Without Account**, and offers distinct entry flows for five categories:
+The homepage (`src/components/HomeView.tsx`) introduces the platform, lets guests **Explore Without Account**, and provides separate entry paths for five categories:
 
 1. **Students / Learners** (`Basic Student` · `Verified Student`)
-   - Basic access via email OTP & age unlocks quizzes, flashcards, and learning tracks.
-   - Institutional verification (school/college + student ID or institutional email) unlocks the Verified Student badge. **Does not require Aadhaar or passport verification.**
+   - Basic access requires name, age, email, and simulated email OTP verification before unlocking quizzes, flashcards, and learning tracks.
+   - Verified Student adds institutional details (school/college + student ID or institutional email) without requiring Aadhaar or passport details.
 2. **Travellers / Visitors** (`General Visitor` · `Verified Visitor`)
-   - General visitors browse destinations, maps, safety alerts, and bookmarks without identity verification.
-   - Optional identity verification unlocks Verified Visitor status for trusted reviews.
-3. **Destination Contributors** (`Verified Contributor — Auto-Unlocked`)
-   - Requires verified email, phone, identity verification, and simulated face authentication.
-   - Role unlocks **automatically** once verification succeeds.
-   - **All new destination submissions remain separated from role approval** and pass through admin moderation (`Pending Review`, `Approved`, `Rejected`, `Changes Requested`) before becoming publicly visible.
+   - General visitors browse sample destinations, maps, advisories, and bookmarks freely without identity verification.
+   - Optional simulated identity verification unlocks Verified Visitor status; verified reviews still require visit evidence.
+3. **Destination Contributors** (`Verified Contributor`)
+   - Requires simulated contact, identity, and face-auth consent verification before unlocking the contributor workspace.
+   - Requires destination name, state, district, India GPS coordinates (`6.5°–37.6° N`, `68.0°–97.5° E`), description, cultural/historical context, photo metadata, and references.
+   - **Content approval is strictly separated from role unlock and safety verification.** Every submission enters the moderation queue (`Pending Review`, `Approved`, `Rejected`, `Changes Requested`), supports previewing before submit, edit & resubmit when changes are requested, and maintains a submission history log.
 4. **Reviewers / Verifiers** (`Basic Reviewer` · `Verified Reviewer`)
-   - Verified email & phone unlocks Basic Reviewer submissions (moderated).
-   - Identity verification + visit evidence unlocks Verified Reviewer status.
+   - Basic Reviewer requires verified contact simulation; all reviews pass through moderation.
+   - Verified Reviewer adds simulated identity verification and mandatory visit evidence (evidence is marked unauthenticated pending real verification).
 5. **Admins / Moderators** (`Super Admin` · `Approved Government / Tourism Admin`)
-   - Protected workspace separate from public user dashboards.
-   - Ordinary users cannot self-register as administrators.
-   - Government / Tourism Admin requests enter a Super Admin approval queue.
+   - Protected workspace with centralized UI permission helpers (`src/utils/permissions.ts`).
+   - There is **no hardcoded Super Admin password or one-click demo bypass**. On a fresh browser profile, the owner may complete a one-time **First-Run Prototype Owner Setup** with a custom passphrase (hashed client-side via Web Crypto SHA-256). Once claimed, owner setup locks.
+   - Ordinary users cannot self-register as Government Admins; requests enter a Super Admin approval queue with jurisdiction checks (`canModerateDestination`).
 
-### Existing Features Preserved
+### Safety & Data Accuracy Policy
 
-- **Destination Discovery (`ExploreView`)** — editorial catalog, search, region/category filtering, bookmarks, and dossier drawer (`DestinationDrawer`) with field notes and peer verification.
-- **Interactive India Atlas (`AtlasMapView`)** — geographically projected SVG map with zoom, reset, region filters, and clickable destination pins.
-- **Safety Assessment (`SafetyView`)** — multi-factor safety matrix, trip readiness checklist generator, and community safety advisories.
-- **Gamified Learning (`LearnView`)** — cultural heritage quiz, flashcards, XP ranking, streaks, and explorer badges.
+- Sample catalog entries (`src/data/destinations.ts`) are explicitly labeled **Sample / Demo**.
+- Auto-generated numeric safety scores (e.g., `82`) and invented local hospitals/contacts have been removed.
+- Unverified safety fields display **`Not yet verified`** / **`Information unavailable`**, paired only with India's official emergency numbers (`112` National Emergency · `1363` Tourist Helpline).
+- Approving destination content **never** automatically marks the destination safe.
+
+### Preserved Interactive Features
+
+- **Destination Discovery (`ExploreView`)** — editorial catalog with search, region/category/bookmark filters synchronized with the map, and dossier drawer (`DestinationDrawer`).
+- **Interactive India Atlas (`AtlasMapView`)** — geographically projected SVG map with deduplicated markers, synchronized filters, zoom/reset, and empty-state recovery.
+- **Safety Preparedness (`SafetyView`)** — honest unverified safety matrix, dynamic readiness checklist that clears stale results on input change, and community safety alert reporting.
+- **Gamified Learning (`LearnView`)** — corrected heritage quiz (varied answer indices, factual explanations, accurate session and overall accuracy), cultural flashcards, and anti-XP-farming progression (one-time XP per quiz item, flashcard, bookmark, safety checklist, and destination endorsement).
 
 ---
 
-## Simulated vs. Future Production Integrations
+## Simulated vs. Production Integrations
 
-This stage is a **frontend prototype**. All external verification steps live in a cleanly separated service adapter (`src/services/verificationService.ts`):
-
-| Integration | Current Prototype | Future Production Architecture |
+| Capability | Current Prototype | Production Requirement |
 | --- | --- | --- |
-| Email / Phone OTP | Simulated codes (`482910` / `639204`) | `POST /api/auth/email-otp/verify` & SMS gateway |
-| Student Institutional Check | Simulated verification returning opaque `SIM-STU-*` ref | Institutional domain / SSO or academic verification API |
-| Indian Resident Identity & Face Auth | **Simulated consent flow only** | Authorized **UIDAI Aadhaar Face Authentication** provider via secure backend APIs |
-| Foreign Visitor Identity | **Simulated consent flow only** | Authorized passport KYC partner returning masked status |
-| Role-Based Access & Persistence | Browser `localStorage` | Secure backend auth + relational DB (e.g., PostgreSQL) with server-enforced RBAC |
-| Destination & Review Moderation | Client-side moderation ledger | Server-side workflow tables, audit logs, and object storage for original photos |
+| Account Auth & Passwords | Browser `localStorage` with Web Crypto SHA-256 hash | Server-side Auth (e.g., Firebase Auth / OIDC / Argon2id sessions) |
+| Email / Phone OTP | Strict simulated match (`482910` / `639204`) | Transactional email & SMS OTP API |
+| Student Institutional Verification | Simulated check returning `SIM-STU-*` ref | Institutional SSO / academic email verification API |
+| Indian Resident Identity & Face Auth | Simulated consent flow only | Authorized UIDAI Aadhaar Face Auth partner via secure backend |
+| Foreign Visitor Identity | Simulated consent flow only | Authorized passport KYC provider returning masked status |
+| RBAC, Moderation & Audit History | Client-side state in `localStorage` | Backend API + relational DB with server-enforced authorization |
+| Media & Visit Evidence | Metadata labels (`mediaAuthenticated: false`) | Signed object storage upload + server-side authenticity checks |
+| Safety Metrics & Local Facilities | Displayed as `Not yet verified` / `Information unavailable` | Verified field surveys / authoritative government tourism & health APIs |
 
-### Privacy & Security Rule
+### Privacy Note
 
-No raw Aadhaar numbers, passport scans, or biometric templates are collected, logged, or stored in frontend code or `localStorage`. Only boolean verification flags and opaque simulated reference tokens (`SIM-*`) are recorded.
-
----
-
-## Prototype Demo Accounts
-
-- **Aarav Sharma** (`aarav.sharma@example.edu`) — Basic Student & General Visitor (use to test role upgrades and verification reuse).
-- **Chinmayi Varma** (`owner@bharathyathra.org`) — Super Admin / Project Owner (use to test destination approval, review moderation, safety alerts, and Govt Admin approvals).
+No raw Aadhaar numbers, passport scans, biometric templates, or plaintext passwords are collected, logged, or stored in frontend code or `localStorage`.
 
 ---
 
@@ -72,7 +74,7 @@ npm install
 npm run dev
 ```
 
-Build and type-check:
+Type-check and build:
 
 ```bash
 npm run lint

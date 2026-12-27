@@ -44,7 +44,7 @@ export interface VerificationRecords {
 export interface UserRoles {
   student: StudentTier;
   traveller: TravellerTier;
-  contributor: boolean; // Auto-unlocked when email + phone + identity + face auth succeed
+  contributor: boolean; // Auto-unlocked when simulated email + phone + identity + face auth succeed
   reviewer: ReviewerTier;
   admin: AdminTier;
 }
@@ -63,10 +63,25 @@ export interface UserAccount {
   govtJurisdiction?: string;
 }
 
+export interface PrototypeAuthCredential {
+  email: string;
+  passwordHash: string; // Local SHA-256 simulation hash only — NOT production auth
+  accountId: string;
+}
+
+export interface SubmissionHistoryEntry {
+  id: string;
+  status: SubmissionStatus;
+  note: string;
+  actor: string;
+  timestamp: string;
+}
+
 export interface DestinationSubmission {
   id: string;
   name: string;
   state: string;
+  district: string;
   region: Region;
   category: Category;
   era: string;
@@ -87,6 +102,8 @@ export interface DestinationSubmission {
   moderatorNote?: string;
   moderatedBy?: string;
   publishedDestinationId?: string;
+  mediaAuthenticated: false; // Uploaded photo metadata is never auto-authenticated
+  history: SubmissionHistoryEntry[];
 }
 
 export interface ReviewSubmission {
@@ -100,6 +117,7 @@ export interface ReviewSubmission {
   visitDate: string;
   comment: string;
   evidenceSummary?: string;
+  evidenceAuthenticated: false; // Visit evidence always requires moderation
   photoCount: number;
   status: SubmissionStatus;
   moderatorNote?: string;

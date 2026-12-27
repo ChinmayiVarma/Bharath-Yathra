@@ -6,16 +6,17 @@ export type Category =
   | 'Living Heritage'
   | 'Sacred & Coastal';
 
-export type SafetyTier = 'High' | 'Moderate' | 'Caution';
+export type SafetyTier = 'High' | 'Moderate' | 'Caution' | 'Unverified';
 
 export interface SafetyMetrics {
-  overall: number;
+  safetyVerified: boolean;
+  overall: number | null;
   tier: SafetyTier;
-  daylight: number;
-  soloComfort: number;
-  connectivity: number;
-  medicalAccess: number;
-  terrain: 'Easy' | 'Moderate' | 'Steep';
+  daylight: number | null;
+  soloComfort: number | null;
+  connectivity: number | null;
+  medicalAccess: number | null;
+  terrain: 'Easy' | 'Moderate' | 'Steep' | 'Unverified';
   permitRequired?: string;
   advisories: string[];
   nearestHospital: string;
@@ -34,6 +35,7 @@ export interface Destination {
   id: string;
   name: string;
   state: string;
+  district: string;
   region: Region;
   category: Category;
   era: string;
@@ -54,6 +56,7 @@ export interface Destination {
   verifications: number;
   contributor: string;
   isCommunityAdded?: boolean;
+  isSampleData?: boolean;
   safety: SafetyMetrics;
   fieldNotes: FieldNote[];
 }
@@ -90,10 +93,13 @@ export interface Flashcard {
 export interface ExplorerProgress {
   xp: number;
   streak: number;
+  answeredQuizIds: string[];
   completedQuizIds: string[];
   bookmarks: string[];
+  rewardedBookmarkIds: string[];
   verifiedIds: string[];
   safetyChecksRun: number;
+  rewardedSafetyCheckDestIds: string[];
   contributionsCount: number;
   reviewedFlashcardIds: string[];
 }

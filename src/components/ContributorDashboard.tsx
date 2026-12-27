@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { CheckCircle2, Clock, AlertCircle, MapPinPlus, Info } from 'lucide-react';
-import type { Category, Region } from '../types';
+import { CheckCircle2, Clock, AlertCircle, MapPinPlus, Info, Eye, Pencil } from 'lucide-react';
+import type { Category, Destination, Region } from '../types';
 import type { DestinationSubmission, UserAccount, VerificationFlowKind } from '../types/rbac';
+import { hasDuplicateDestination, validateIndianCoordinates } from '../utils/permissions';
 
 interface ContributorDashboardProps {
   user: UserAccount;
+  destinations: Destination[];
   submissions: DestinationSubmission[];
   onStartVerification: (flow: VerificationFlowKind) => void;
   onSubmitDestination: (submission: DestinationSubmission) => void;
+  onUpdateSubmission: (submission: DestinationSubmission) => void;
 }
 
 const REGIONS: Region[] = ['South', 'North', 'West', 'Northeast', 'East'];
@@ -20,68 +23,215 @@ const CATEGORIES: Category[] = [
 
 export function ContributorDashboard({
   user,
+  destinations,
   submissions,
   onStartVerification,
   onSubmitDestination,
+  onUpdateSubmission,
 }: ContributorDashboardProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
+
   const [name, setName] = useState('');
   const [state, setState] = useState('');
+  const [district, setDistrict] = useState('');
   const [region, setRegion] = useState<Region>('South');
   const [category, setCategory] = useState<Category>('Living Heritage');
   const [era, setEra] = useState('');
-  const [lat, setLat] = useState('15.1024');
-  const [lon, setLon] = useState('78.1112');
+  const [lat, setLat] = useState('');
+  const [lon, setLon] = useState('');
   const [bestSeason, setBestSeason] = useState('October – March');
   const [nearestTransit, setNearestTransit] = useState('');
   const [description, setDescription] = useState('');
   const [historicalContext, setHistoricalContext] = useState('');
   const [photoLabel, setPhotoLabel] = useState('');
-  const [photoCount, setPhotoCount] = useState('3');
+  const [photoCount, setPhotoCount] = useState('1');
   const [references, setReferences] = useState('');
   const [safetyNotes, setSafetyNotes] = useState('');
-  const [submittedSuccess, setSubmittedSuccess] = useState(false);
+  const [error, setError] = useState('');
+  const [submittedSuccess, setSubmittedSuccess] = useState('');
 
   const isVerifiedContributor = user.roles.contributor;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const resetForm = () => {
+    setEditingId(null);
+    setPreviewMode(false);
+    setName('');
+    setState('');
+    setDistrict('');
+    setEra('');
+    setLat('');
+    setLon('');
+    setNearestTransit('');
+    setDescription('');
+    setHistoricalContext('');
+    setPhotoLabel('');
+    setPhotoCount('1');
+    setReferences('');
+    setSafetyNotes('');
+    setError('');
+  };
+
+  const loadForEdit = (sub: DestinationSubmission) => {
+    setEditingId(sub.id);
+    setPreviewMode(false);
+    setName(sub.name);
+    setState(sub.state);
+    setDistrict(sub.district);
+    setRegion(sub.region);
+    setCategory(sub.category);
+    setEra(sub.era);
+    setLat(String(sub.lat));
+    setLon(String(sub.lon));
+    setBestSeason(sub.bestSeason);
+    setNearestTransit(sub.nearestTransit);
+    setDescription(sub.description);
+    setHistoricalContext(sub.historicalContext);
+    setPhotoLabel(sub.photoLabel);
+    setPhotoCount(String(sub.photoCount));
+    setReferences(sub.references);
+    setSafetyNotes(sub.safetyNotes);
+    setError('');
+    setSubmittedSuccess('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const validateForm = (): { ok: boolean; parsedLat?: number; parsedLon?: number } => {
+    if (name.trim().length < 3) {
+      setError('Enter a valid destination name (at least 3 characters).');
+      return { ok: false };
+    }
+    if (state.trim().length < 2 || district.trim().length < 2) {
+      setError('Both State/UT and District are required.');
+      return { ok: false };
+    }
+    const coordCheck = validateIndianCoordinates(lat, lon);
+    if (!coordCheck.valid || coordCheck.lat === undefined || coordCheck.lon === undefined) {
+      setError(coordCheck.error ?? 'Enter valid GPS coordinates within India.');
+      return { ok: false };
+    }
+    if (description.trim().length < 30) {
+      setError('Provide a meaningful description (at least 30 characters).');
+      return { ok: false };
+    }
+    if (photoLabel.trim().length < 5) {
+      setError('Describe the original photograph metadata you are submitting.');
+      return { ok: false };
+    }
+    if (references.trim().length < 6) {
+      setError('Include at least one supporting reference or source.');
+      return { ok: false };
+    }
+    if (
+      hasDuplicateDestination(
+        name,
+        state,
+        destinations,
+        submissions,
+        editingId ?? undefined,
+      )
+    ) {
+      setError('A destination with this name and state already exists in the catalog or moderation queue.');
+      return { ok: false };
+    }
+    setError('');
+    return { ok: true, parsedLat: coordCheck.lat, parsedLon: coordCheck.lon };
+  };
+
+  const handlePreviewClick = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !state.trim() || !description.trim() || !references.trim()) return;
+    const check = validateForm();
+    if (!check.ok) return;
+    setPreviewMode(true);
+  };
+
+  const handleConfirmSubmit = () => {
+    const check = validateForm();
+    if (!check.ok || check.parsedLat === undefined || check.parsedLon === undefined) return;
+    const nowLabel = new Date().toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+
+    if (editingId) {
+      const existing = submissions.find((s) => s.id === editingId);
+      if (existing) {
+        onUpdateSubmission({
+          ...existing,
+          name: name.trim(),
+          state: state.trim(),
+          district: district.trim(),
+          region,
+          category,
+          era: era.trim() || 'Not specified',
+          description: description.trim(),
+          historicalContext: historicalContext.trim() || 'Not provided',
+          lat: check.parsedLat,
+          lon: check.parsedLon,
+          bestSeason: bestSeason.trim() || 'Not verified',
+          nearestTransit: nearestTransit.trim() || 'Information unavailable',
+          photoLabel: photoLabel.trim(),
+          photoCount: Math.max(1, Number.parseInt(photoCount, 10) || 1),
+          references: references.trim(),
+          safetyNotes: safetyNotes.trim() || 'Safety not yet verified locally.',
+          status: 'Pending Review',
+          submittedAt: nowLabel,
+          mediaAuthenticated: false,
+          history: [
+            ...existing.history,
+            {
+              id: `h-${Date.now()}`,
+              status: 'Pending Review',
+              note: 'Edited and resubmitted by contributor after moderator feedback.',
+              actor: user.name,
+              timestamp: nowLabel,
+            },
+          ],
+        });
+        resetForm();
+        setSubmittedSuccess('Submission updated and returned to Pending Review.');
+        return;
+      }
+    }
 
     const newSub: DestinationSubmission = {
       id: `sub-${Date.now()}`,
       name: name.trim(),
       state: state.trim(),
+      district: district.trim(),
       region,
       category,
-      era: era.trim() || 'Regional Heritage',
+      era: era.trim() || 'Not specified',
       description: description.trim(),
-      historicalContext: historicalContext.trim() || description.trim(),
-      lat: Math.min(36.5, Math.max(8.1, Number.parseFloat(lat) || 17.38)),
-      lon: Math.min(96.8, Math.max(68.5, Number.parseFloat(lon) || 78.48)),
-      bestSeason: bestSeason.trim() || 'October – February',
-      nearestTransit: nearestTransit.trim() || 'Nearest district railway / town',
-      photoLabel: photoLabel.trim() || 'Original field photographs attached (prototype metadata)',
+      historicalContext: historicalContext.trim() || 'Not provided',
+      lat: check.parsedLat,
+      lon: check.parsedLon,
+      bestSeason: bestSeason.trim() || 'Not verified',
+      nearestTransit: nearestTransit.trim() || 'Information unavailable',
+      photoLabel: photoLabel.trim(),
       photoCount: Math.max(1, Number.parseInt(photoCount, 10) || 1),
       references: references.trim(),
-      safetyNotes: safetyNotes.trim() || 'Visit during daylight hours and follow local etiquette.',
+      safetyNotes: safetyNotes.trim() || 'Safety not yet verified locally.',
       submittedById: user.id,
       submittedByName: user.name,
-      submittedAt: 'Just now',
+      submittedAt: nowLabel,
       status: 'Pending Review',
+      mediaAuthenticated: false,
+      history: [
+        {
+          id: `h-${Date.now()}`,
+          status: 'Pending Review',
+          note: 'New destination submitted for admin moderation.',
+          actor: user.name,
+          timestamp: nowLabel,
+        },
+      ],
     };
 
     onSubmitDestination(newSub);
-    setName('');
-    setState('');
-    setEra('');
-    setNearestTransit('');
-    setDescription('');
-    setHistoricalContext('');
-    setPhotoLabel('');
-    setReferences('');
-    setSafetyNotes('');
-    setSubmittedSuccess(true);
-    setTimeout(() => setSubmittedSuccess(false), 4500);
+    resetForm();
+    setSubmittedSuccess('Submitted with status “Pending Review”. Content approval is separate from safety verification.');
   };
 
   if (!isVerifiedContributor) {
@@ -95,23 +245,23 @@ export function ContributorDashboard({
             Destination Contributor Access
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-[#57534E]">
-            Contributor identity verification unlocks submitting rights automatically—without manual
-            admin approval for the role itself. Every newly submitted destination still goes through
-            admin moderation before appearing publicly.
+            Complete simulated email, phone, identity, and face-auth verification to unlock
+            Contributor access automatically. Every destination submission still passes through
+            admin moderation before publication.
           </p>
 
           <ul className="mt-6 space-y-2 border-y border-[#E6E0D5] py-5 text-sm">
             <li className={user.verifications.emailVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-              {user.verifications.emailVerified ? '✓' : '○'} Verified email address
+              {user.verifications.emailVerified ? '✓' : '○'} Simulated email check
             </li>
             <li className={user.verifications.phoneVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-              {user.verifications.phoneVerified ? '✓' : '○'} Verified phone number
+              {user.verifications.phoneVerified ? '✓' : '○'} Simulated phone check
             </li>
             <li className={user.verifications.identityVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-              {user.verifications.identityVerified ? '✓' : '○'} Identity verification (simulated Aadhaar / Passport)
+              {user.verifications.identityVerified ? '✓' : '○'} Simulated identity check
             </li>
             <li className={user.verifications.faceAuthVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-              {user.verifications.faceAuthVerified ? '✓' : '○'} Authorized UIDAI Aadhaar Face Auth (planned / simulated)
+              {user.verifications.faceAuthVerified ? '✓' : '○'} Simulated UIDAI Face Auth pathway
             </li>
           </ul>
 
@@ -132,45 +282,112 @@ export function ContributorDashboard({
       <div className="border-b border-[#E6E0D5] pb-6">
         <div className="flex flex-wrap items-center gap-2 text-xs text-[#1B4D3E]">
           <CheckCircle2 className="h-4 w-4" />
-          <span className="font-medium">Verified Destination Contributor</span>
+          <span className="font-medium">Verified Destination Contributor (Simulated)</span>
           <span aria-hidden="true" className="text-[#A8A29E]">·</span>
           <span className="font-mono text-[#57534E]">
-            Face Auth Ref: {user.verifications.faceAuthRef ?? 'SIM-VERIFIED'} (Prototype)
+            Ref: {user.verifications.faceAuthRef ?? 'SIM-VERIFIED'}
           </span>
         </div>
         <h1 className="mt-2 font-serif text-3xl font-medium text-[#1C1917] sm:text-4xl">
           Contributor Dashboard
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-[#57534E]">
-          Submit lesser-known destinations with exact coordinates, original photography metadata,
-          cultural history, and supporting sources.
+          Submit destinations with state, district, validated India GPS coordinates, photograph
+          metadata, historical notes, and supporting references.
         </p>
       </div>
 
       <div className="mt-6 flex items-start gap-2.5 rounded-md bg-[#F2EFE9] p-3.5 text-xs text-[#57534E]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A5F]" />
         <p>
-          <strong>Identity verification vs. destination moderation:</strong> Your contributor role
-          is unlocked automatically after verification. Each destination you submit enters{' '}
-          <strong>Pending Review</strong> and publishes publicly only after admin approval.
+          <strong>Content approval ≠ safety verification:</strong> Submitted photos are not
+          automatically authenticated, and approved entries publish with safety status marked{' '}
+          <strong>Not yet verified</strong> until backed by verified field/official data.
         </p>
       </div>
 
       <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-12">
-        {/* Submission Form */}
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-lg border border-[#E6E0D5] bg-white p-6 lg:col-span-7"
-        >
-          <div className="flex items-center gap-2">
-            <MapPinPlus className="h-5 w-5 text-[#1E3A5F]" />
-            <h2 className="font-serif text-xl font-medium text-[#1C1917]">
-              Submit a New Destination
-            </h2>
+        {/* Submission Form / Preview */}
+        <div className="rounded-lg border border-[#E6E0D5] bg-white p-6 lg:col-span-7">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MapPinPlus className="h-5 w-5 text-[#1E3A5F]" />
+              <h2 className="font-serif text-xl font-medium text-[#1C1917]">
+                {editingId
+                  ? 'Edit & Resubmit Destination'
+                  : previewMode
+                    ? 'Preview Submission'
+                    : 'Submit a New Destination'}
+              </h2>
+            </div>
+            {(editingId || previewMode) && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="text-xs font-medium text-[#57534E] hover:text-[#1C1917]"
+              >
+                Cancel edit
+              </button>
+            )}
           </div>
 
-          <div className="mt-5 space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {error && (
+            <p role="alert" className="mt-4 rounded-md bg-[#8C2D2D]/10 px-3 py-2 text-xs text-[#8C2D2D]">
+              {error}
+            </p>
+          )}
+          {submittedSuccess && (
+            <p className="mt-4 rounded-md bg-[#1B4D3E]/10 px-3 py-2 text-xs font-medium text-[#1B4D3E]">
+              {submittedSuccess}
+            </p>
+          )}
+
+          {previewMode ? (
+            <div className="mt-5 space-y-4">
+              <div className="rounded-md bg-[#FAF8F4] p-5 border border-[#E6E0D5]">
+                <p className="text-xs text-[#57534E]">
+                  {region} India · {state}, {district} · {category}
+                </p>
+                <h3 className="mt-1 font-serif text-2xl font-medium text-[#1C1917]">{name}</h3>
+                <p className="mt-2 font-mono text-xs text-[#57534E] tabular-nums">
+                  GPS: {Number.parseFloat(lat).toFixed(4)}° N, {Number.parseFloat(lon).toFixed(4)}° E
+                </p>
+                <p className="mt-3 text-sm leading-relaxed text-[#292524]">{description}</p>
+                {historicalContext && (
+                  <p className="mt-2 text-xs text-[#57534E]">
+                    <strong>Historical / Cultural:</strong> {historicalContext}
+                  </p>
+                )}
+                <p className="mt-3 text-xs text-[#57534E]">
+                  <strong>Photos ({photoCount}):</strong> {photoLabel} —{' '}
+                  <span className="text-[#8A5A18]">pending authenticity review</span>
+                </p>
+                <p className="mt-1 text-xs text-[#57534E]">
+                  <strong>Sources:</strong> {references}
+                </p>
+                <p className="mt-1 text-xs text-[#57534E]">
+                  <strong>Safety status upon approval:</strong> Not yet verified (no score invented)
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleConfirmSubmit}
+                  className="rounded-md bg-[#1E3A5F] px-5 py-2.5 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
+                >
+                  {editingId ? 'Confirm & Resubmit' : 'Confirm & Send to Moderation'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode(false)}
+                  className="rounded-md border border-[#D6CEBE] px-4 py-2.5 text-sm font-medium text-[#1C1917] hover:bg-[#F2EFE9]"
+                >
+                  Back to edit
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handlePreviewClick} className="mt-5 space-y-4">
               <label className="block text-sm">
                 <span className="font-medium text-[#1C1917]">Destination Name *</span>
                 <input
@@ -182,199 +399,209 @@ export function ContributorDashboard({
                   className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
                 />
               </label>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">State / UT *</span>
+                  <input
+                    type="text"
+                    required
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                    placeholder="e.g., Andhra Pradesh"
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">District *</span>
+                  <input
+                    type="text"
+                    required
+                    value={district}
+                    onChange={(e) => setDistrict(e.target.value)}
+                    placeholder="e.g., Nandyal"
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">Region</span>
+                  <select
+                    value={region}
+                    onChange={(e) => setRegion(e.target.value as Region)}
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                  >
+                    {REGIONS.map((r) => (
+                      <option key={r} value={r}>{r} India</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">Category</span>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as Category)}
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                  >
+                    {CATEGORIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">Latitude (6.5–37.6) *</span>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    required
+                    value={lat}
+                    onChange={(e) => setLat(e.target.value)}
+                    placeholder="15.1024"
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 font-mono text-sm tabular-nums"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">Longitude (68–97.5) *</span>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    required
+                    value={lon}
+                    onChange={(e) => setLon(e.target.value)}
+                    placeholder="78.1112"
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 font-mono text-sm tabular-nums"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">Era / Period</span>
+                  <input
+                    type="text"
+                    value={era}
+                    onChange={(e) => setEra(e.target.value)}
+                    placeholder="e.g., 12th Century"
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                  />
+                </label>
+              </div>
+
               <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">State / UT *</span>
+                <span className="font-medium text-[#1C1917]">Description (30+ chars) *</span>
+                <textarea
+                  rows={3}
+                  required
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Describe what makes this destination historically, culturally, or ecologically significant..."
+                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                />
+              </label>
+
+              <label className="block text-sm">
+                <span className="font-medium text-[#1C1917]">
+                  Historical, Cultural or Geographical Context
+                </span>
+                <textarea
+                  rows={2}
+                  value={historicalContext}
+                  onChange={(e) => setHistoricalContext(e.target.value)}
+                  placeholder="Dynasty, geology, indigenous traditions, or conservation notes..."
+                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <label className="block text-sm sm:col-span-2">
+                  <span className="font-medium text-[#1C1917]">Original Photo Description *</span>
+                  <input
+                    type="text"
+                    required
+                    value={photoLabel}
+                    onChange={(e) => setPhotoLabel(e.target.value)}
+                    placeholder="e.g., West entrance & inner stone hall"
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">Photo Count</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={photoCount}
+                    onChange={(e) => setPhotoCount(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 font-mono text-sm"
+                  />
+                </label>
+              </div>
+
+              <label className="block text-sm">
+                <span className="font-medium text-[#1C1917]">Supporting References / Sources *</span>
                 <input
                   type="text"
                   required
-                  value={state}
-                  onChange={(e) => setState(e.target.value)}
-                  placeholder="e.g., Andhra Pradesh"
+                  value={references}
+                  onChange={(e) => setReferences(e.target.value)}
+                  placeholder="e.g., District gazetteer, ASI record, published survey"
                   className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
                 />
               </label>
-            </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Region</span>
-                <select
-                  value={region}
-                  onChange={(e) => setRegion(e.target.value as Region)}
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-                >
-                  {REGIONS.map((r) => (
-                    <option key={r} value={r}>{r} India</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Category</span>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as Category)}
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">Best Season</span>
+                  <input
+                    type="text"
+                    value={bestSeason}
+                    onChange={(e) => setBestSeason(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="font-medium text-[#1C1917]">Nearest Transit</span>
+                  <input
+                    type="text"
+                    value={nearestTransit}
+                    onChange={(e) => setNearestTransit(e.target.value)}
+                    placeholder="Railway station or bus hub"
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
+                  />
+                </label>
+              </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Exact Latitude *</span>
-                <input
-                  type="number"
-                  step="0.0001"
-                  required
-                  value={lat}
-                  onChange={(e) => setLat(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 font-mono text-sm tabular-nums"
-                />
-              </label>
-              <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Exact Longitude *</span>
-                <input
-                  type="number"
-                  step="0.0001"
-                  required
-                  value={lon}
-                  onChange={(e) => setLon(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 font-mono text-sm tabular-nums"
-                />
-              </label>
-              <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Era / Period</span>
+                <span className="font-medium text-[#1C1917]">Field Safety Notes (Unverified)</span>
                 <input
                   type="text"
-                  value={era}
-                  onChange={(e) => setEra(e.target.value)}
-                  placeholder="e.g., 12th Century"
+                  value={safetyNotes}
+                  onChange={(e) => setSafetyNotes(e.target.value)}
+                  placeholder="Observed trail footing, lighting, or access advisories..."
                   className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
                 />
               </label>
-            </div>
 
-            <label className="block text-sm">
-              <span className="font-medium text-[#1C1917]">Description *</span>
-              <textarea
-                rows={3}
-                required
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Clear overview of what makes this destination significant..."
-                className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-              />
-            </label>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 rounded-md bg-[#1E3A5F] px-5 py-2.5 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
+              >
+                <Eye className="h-4 w-4" />
+                Preview Before Submitting
+              </button>
+            </form>
+          )}
+        </div>
 
-            <label className="block text-sm">
-              <span className="font-medium text-[#1C1917]">
-                Historical, Cultural or Geographical Information
-              </span>
-              <textarea
-                rows={2}
-                value={historicalContext}
-                onChange={(e) => setHistoricalContext(e.target.value)}
-                placeholder="Dynasty, geology, indigenous practices, or ecological notes..."
-                className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-              />
-            </label>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <label className="block text-sm sm:col-span-2">
-                <span className="font-medium text-[#1C1917]">Original Photograph Metadata *</span>
-                <input
-                  type="text"
-                  required
-                  value={photoLabel}
-                  onChange={(e) => setPhotoLabel(e.target.value)}
-                  placeholder="e.g., Morning canyon vista & east entrance (originals)"
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-                />
-              </label>
-              <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Photo Count</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={photoCount}
-                  onChange={(e) => setPhotoCount(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 font-mono text-sm"
-                />
-              </label>
-            </div>
-
-            <label className="block text-sm">
-              <span className="font-medium text-[#1C1917]">Supporting References / Sources *</span>
-              <input
-                type="text"
-                required
-                value={references}
-                onChange={(e) => setReferences(e.target.value)}
-                placeholder="e.g., ASI report, district gazetteer, state tourism archive"
-                className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-              />
-            </label>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Best Season</span>
-                <input
-                  type="text"
-                  value={bestSeason}
-                  onChange={(e) => setBestSeason(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-                />
-              </label>
-              <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Nearest Transit</span>
-                <input
-                  type="text"
-                  value={nearestTransit}
-                  onChange={(e) => setNearestTransit(e.target.value)}
-                  placeholder="Railway station / bus hub"
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-                />
-              </label>
-            </div>
-
-            <label className="block text-sm">
-              <span className="font-medium text-[#1C1917]">Field Safety Notes</span>
-              <input
-                type="text"
-                value={safetyNotes}
-                onChange={(e) => setSafetyNotes(e.target.value)}
-                placeholder="Trail footing, lighting, connectivity, or permit advisories..."
-                className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-              />
-            </label>
-          </div>
-
-          <div className="mt-6 flex flex-wrap items-center gap-4">
-            <button
-              type="submit"
-              className="rounded-md bg-[#1E3A5F] px-5 py-2.5 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
-            >
-              Submit for Moderation
-            </button>
-            {submittedSuccess && (
-              <span className="text-xs font-medium text-[#1B4D3E]">
-                Submitted with status “Pending Review”. Admins can now inspect and approve it.
-              </span>
-            )}
-          </div>
-        </form>
-
-        {/* Submission Status Queue */}
+        {/* Submission Pipeline & History */}
         <div className="lg:col-span-5">
           <h2 className="font-serif text-xl font-medium text-[#1C1917]">
             Submission Pipeline ({submissions.length})
           </h2>
           <p className="mt-1 text-xs text-[#57534E]">
-            Track moderation status across Pending Review, Approved, Changes Requested, and Rejected.
+            Review status and full moderation history. Entries requesting changes can be edited and resubmitted.
           </p>
 
           <div className="mt-4 divide-y divide-[#E6E0D5] border-y border-[#E6E0D5]">
@@ -402,15 +629,42 @@ export function ContributorDashboard({
                   </div>
                   <h3 className="mt-1 font-serif text-lg font-medium text-[#1C1917]">{sub.name}</h3>
                   <p className="text-xs text-[#57534E]">
-                    {sub.state} · {sub.region} · {sub.lat.toFixed(2)}°N, {sub.lon.toFixed(2)}°E
+                    {sub.district}, {sub.state} · {sub.lat.toFixed(2)}°N, {sub.lon.toFixed(2)}°E
                   </p>
-                  <p className="mt-1.5 text-xs text-[#78716C]">
-                    Photos: {sub.photoCount} · Source: {sub.references}
+                  <p className="mt-1 text-xs text-[#78716C]">
+                    Photos: {sub.photoCount} (not auto-authenticated) · Source: {sub.references}
                   </p>
                   {sub.moderatorNote && (
                     <p className="mt-2 rounded bg-[#F2EFE9] p-2.5 text-xs text-[#292524]">
                       <strong>Moderator note:</strong> {sub.moderatorNote}
                     </p>
+                  )}
+
+                  {sub.status === 'Changes Requested' && (
+                    <button
+                      type="button"
+                      onClick={() => loadForEdit(sub)}
+                      className="mt-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#1E3A5F] px-3 py-1.5 text-xs font-medium text-[#1E3A5F] hover:bg-[#1E3A5F]/5"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit & Resubmit
+                    </button>
+                  )}
+
+                  {sub.history.length > 0 && (
+                    <details className="mt-2.5 text-xs text-[#57534E]">
+                      <summary className="cursor-pointer font-medium hover:text-[#1C1917]">
+                        History ({sub.history.length})
+                      </summary>
+                      <ul className="mt-1.5 space-y-1 pl-3 border-l border-[#DED8CC]">
+                        {sub.history.map((h) => (
+                          <li key={h.id}>
+                            <span className="font-medium text-[#1C1917]">{h.status}</span> — {h.note}{' '}
+                            <span className="text-[#78716C]">({h.actor}, {h.timestamp})</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   )}
                 </article>
               );

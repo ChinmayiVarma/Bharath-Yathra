@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Award, CheckCircle2, RotateCw, ArrowRight, BookOpen } from 'lucide-react';
+import { Award, CheckCircle2, RotateCw, ArrowRight, BookOpen, RotateCcw } from 'lucide-react';
 import type { ExplorerProgress } from '../types';
 import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS, getExplorerRank } from '../data/learning';
 
@@ -16,6 +16,10 @@ export function LearnView({
 }: LearnViewProps) {
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
+  const [sessionAnswered, setSessionAnswered] = useState(0);
+  const [sessionCorrect, setSessionCorrect] = useState(0);
+  const [quizFinished, setQuizFinished] = useState(false);
+
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
 
@@ -24,18 +28,37 @@ export function LearnView({
 
   const currentQuestion = QUIZ_QUESTIONS[questionIndex];
   const currentCard = HERITAGE_FLASHCARDS[cardIndex];
-  const alreadyCompleted = progress.completedQuizIds.includes(currentQuestion.id);
+  const alreadyMastered = progress.completedQuizIds.includes(currentQuestion.id);
+
+  const overallAccuracy =
+    progress.answeredQuizIds.length > 0
+      ? Math.round((progress.completedQuizIds.length / progress.answeredQuizIds.length) * 100)
+      : 0;
 
   const handleSelectOption = (idx: number) => {
     if (selectedOption !== null) return;
     setSelectedOption(idx);
     const isCorrect = idx === currentQuestion.correctIndex;
+    setSessionAnswered((n) => n + 1);
+    if (isCorrect) setSessionCorrect((n) => n + 1);
     onAnswerQuestion(currentQuestion.id, isCorrect, currentQuestion.xp);
   };
 
   const handleNextQuestion = () => {
     setSelectedOption(null);
-    setQuestionIndex((prev) => (prev + 1) % QUIZ_QUESTIONS.length);
+    if (questionIndex + 1 >= QUIZ_QUESTIONS.length) {
+      setQuizFinished(true);
+    } else {
+      setQuestionIndex((prev) => prev + 1);
+    }
+  };
+
+  const handleRestartQuiz = () => {
+    setQuestionIndex(0);
+    setSelectedOption(null);
+    setSessionAnswered(0);
+    setSessionCorrect(0);
+    setQuizFinished(false);
   };
 
   const handleFlipCard = () => {
@@ -55,37 +78,37 @@ export function LearnView({
     {
       id: 'first-step',
       title: 'Field Archivist',
-      requirement: 'Save 1 destination bookmark',
+      requirement: 'Bookmark at least 1 destination',
       unlocked: progress.bookmarks.length >= 1,
     },
     {
       id: 'verifier',
-      title: 'Peer Verifier',
-      requirement: 'Verify 1 community site',
+      title: 'Peer Endorser',
+      requirement: 'Endorse at least 1 catalog entry',
       unlocked: progress.verifiedIds.length >= 1,
     },
     {
       id: 'safety-sentinel',
-      title: 'Safety Sentinel',
-      requirement: 'Run a trip readiness check',
+      title: 'Safety Prepared',
+      requirement: 'Run at least 1 preparedness check',
       unlocked: progress.safetyChecksRun >= 1,
     },
     {
       id: 'heritage-scholar',
       title: 'Heritage Scholar',
-      requirement: 'Answer 3 quiz questions correctly',
+      requirement: 'Answer 3 unique quiz questions correctly',
       unlocked: progress.completedQuizIds.length >= 3,
     },
     {
       id: 'contributor',
       title: 'Atlas Contributor',
-      requirement: 'Contribute a new hidden destination',
+      requirement: 'Submit at least 1 destination for moderation',
       unlocked: progress.contributionsCount >= 1,
     },
     {
       id: 'linguist',
       title: 'Cultural Reader',
-      requirement: 'Review 3 heritage flashcards',
+      requirement: 'Review 3 unique heritage flashcards',
       unlocked: progress.reviewedFlashcardIds.length >= 3,
     },
   ];
@@ -94,16 +117,17 @@ export function LearnView({
 
   return (
     <section className="mx-auto max-w-6xl px-6 py-10 sm:px-8 lg:py-12">
-      {/* Header & Explorer Progress Strip */}
       <div className="flex flex-col gap-6 border-b border-[#E6E0D5] pb-8 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">Gamified Learning</p>
+          <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">
+            Gamified Learning · One-Time XP Per Activity
+          </p>
           <h1 className="mt-2 font-serif text-3xl font-medium tracking-tight text-[#1C1917] sm:text-4xl">
             Heritage Discovery Field School
           </h1>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#57534E]">
-            Build cultural fluency through short quizzes and regional vocabulary decks while
-            earning explorer ranks and field badges.
+            Test your knowledge of India’s architecture, geology, and cultural traditions. Each
+            unique question, flashcard, bookmark, or check awards XP only once.
           </p>
         </div>
 
@@ -124,86 +148,106 @@ export function LearnView({
             />
           </div>
           <p className="mt-2 font-mono text-[11px] text-[#57534E] tabular-nums">
-            {progress.completedQuizIds.length}/{QUIZ_QUESTIONS.length} mastered · Streak{' '}
-            {progress.streak} · {unlockedCount}/{badges.length} badges
+            {progress.completedQuizIds.length}/{QUIZ_QUESTIONS.length} mastered · Accuracy{' '}
+            {overallAccuracy}% · {unlockedCount}/{badges.length} badges
           </p>
         </div>
       </div>
 
-      {/* Interactive Quiz + Flashcard Deck */}
       <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-12">
-        {/* Quiz Panel */}
         <div className="rounded-lg border border-[#E6E0D5] bg-white p-6 sm:p-8 lg:col-span-7">
-          <div className="flex items-center justify-between text-xs text-[#57534E]">
-            <span className="font-mono tabular-nums">
-              Question {questionIndex + 1} of {QUIZ_QUESTIONS.length} · {currentQuestion.region} India
-            </span>
-            <span className="font-mono tabular-nums">
-              {alreadyCompleted ? 'Completed' : `+${currentQuestion.xp} XP`}
-            </span>
-          </div>
-
-          <h2 className="mt-4 font-serif text-2xl font-medium leading-snug text-[#1C1917]">
-            {currentQuestion.prompt}
-          </h2>
-
-          <div className="mt-6 space-y-2.5">
-            {currentQuestion.options.map((opt, idx) => {
-              const isSelected = selectedOption === idx;
-              const isCorrect = idx === currentQuestion.correctIndex;
-              let stateClass =
-                'border-[#E6E0D5] bg-[#FAF8F4] text-[#1C1917] hover:border-[#1E3A5F]';
-
-              if (selectedOption !== null) {
-                if (isCorrect) {
-                  stateClass = 'border-[#1B4D3E] bg-[#1B4D3E]/8 text-[#1B4D3E]';
-                } else if (isSelected) {
-                  stateClass = 'border-[#8C2D2D] bg-[#8C2D2D]/8 text-[#8C2D2D]';
-                } else {
-                  stateClass = 'border-[#E6E0D5] bg-[#FAF8F4] text-[#78716C] opacity-75';
-                }
-              }
-
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => handleSelectOption(idx)}
-                  disabled={selectedOption !== null}
-                  className={`flex w-full items-center justify-between rounded-md border px-4 py-3 text-left text-sm transition-colors ${stateClass}`}
-                >
-                  <span>{opt}</span>
-                  {selectedOption !== null && isCorrect && (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1B4D3E]" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedOption !== null && (
-            <div className="mt-6 rounded-md bg-[#F2EFE9] p-4">
-              <p className="text-xs font-medium text-[#1C1917]">
-                {selectedOption === currentQuestion.correctIndex
-                  ? 'Correct — nicely spotted.'
-                  : 'Not quite — here is the context:'}
-              </p>
-              <p className="mt-1.5 text-sm leading-relaxed text-[#57534E]">
-                {currentQuestion.explanation}
+          {quizFinished ? (
+            <div className="py-8 text-center">
+              <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">Quiz Complete</p>
+              <h2 className="mt-2 font-serif text-3xl font-medium text-[#1C1917]">
+                Session Score: {sessionCorrect} / {sessionAnswered}
+              </h2>
+              <p className="mt-2 text-sm text-[#57534E]">
+                You have mastered {progress.completedQuizIds.length} of {QUIZ_QUESTIONS.length}{' '}
+                unique questions. Retaking lets you practice without duplicating XP.
               </p>
               <button
                 type="button"
-                onClick={handleNextQuestion}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#1E3A5F] px-4 py-2 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47]"
+                onClick={handleRestartQuiz}
+                className="mt-6 inline-flex items-center gap-2 rounded-md bg-[#1E3A5F] px-5 py-2.5 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
               >
-                Next question
-                <ArrowRight className="h-4 w-4" />
+                <RotateCcw className="h-4 w-4" />
+                Practice Quiz Again
               </button>
             </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534E]">
+                <span className="font-mono tabular-nums">
+                  Question {questionIndex + 1} of {QUIZ_QUESTIONS.length} · {currentQuestion.region} India
+                </span>
+                <span className="font-mono tabular-nums">
+                  {alreadyMastered ? 'XP claimed' : `+${currentQuestion.xp} XP`}
+                </span>
+              </div>
+
+              <h2 className="mt-4 font-serif text-2xl font-medium leading-snug text-[#1C1917]">
+                {currentQuestion.prompt}
+              </h2>
+
+              <div className="mt-6 space-y-2.5">
+                {currentQuestion.options.map((opt, idx) => {
+                  const isSelected = selectedOption === idx;
+                  const isCorrect = idx === currentQuestion.correctIndex;
+                  let stateClass =
+                    'border-[#E6E0D5] bg-[#FAF8F4] text-[#1C1917] hover:border-[#1E3A5F]';
+
+                  if (selectedOption !== null) {
+                    if (isCorrect) {
+                      stateClass = 'border-[#1B4D3E] bg-[#1B4D3E]/8 text-[#1B4D3E]';
+                    } else if (isSelected) {
+                      stateClass = 'border-[#8C2D2D] bg-[#8C2D2D]/8 text-[#8C2D2D]';
+                    } else {
+                      stateClass = 'border-[#E6E0D5] bg-[#FAF8F4] text-[#78716C] opacity-75';
+                    }
+                  }
+
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => handleSelectOption(idx)}
+                      disabled={selectedOption !== null}
+                      className={`flex w-full items-center justify-between rounded-md border px-4 py-3 text-left text-sm transition-colors ${stateClass}`}
+                    >
+                      <span>{opt}</span>
+                      {selectedOption !== null && isCorrect && (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1B4D3E]" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedOption !== null && (
+                <div className="mt-6 rounded-md bg-[#F2EFE9] p-4">
+                  <p className="text-xs font-medium text-[#1C1917]">
+                    {selectedOption === currentQuestion.correctIndex
+                      ? 'Correct — well spotted.'
+                      : `Incorrect. Correct answer: ${currentQuestion.options[currentQuestion.correctIndex]}`}
+                  </p>
+                  <p className="mt-1.5 text-sm leading-relaxed text-[#57534E]">
+                    {currentQuestion.explanation}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleNextQuestion}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#1E3A5F] px-4 py-2 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
+                  >
+                    {questionIndex + 1 >= QUIZ_QUESTIONS.length ? 'View Session Score' : 'Next question'}
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
 
-        {/* Regional Flashcard Deck */}
         <div className="flex flex-col rounded-lg bg-[#F2EFE9] p-6 sm:p-8 lg:col-span-5">
           <div className="flex items-center justify-between text-xs text-[#57534E]">
             <span className="inline-flex items-center gap-1.5">
@@ -255,7 +299,7 @@ export function LearnView({
           <button
             type="button"
             onClick={handleNextCard}
-            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-4 py-2 text-sm font-medium text-[#1C1917] transition-colors hover:bg-white"
+            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-4 py-2 text-sm font-medium text-[#1C1917] hover:bg-white"
           >
             Next term
             <ArrowRight className="h-4 w-4" />
@@ -263,7 +307,6 @@ export function LearnView({
         </div>
       </div>
 
-      {/* Achievement Badges */}
       <div className="mt-14 border-t border-[#E6E0D5] pt-10">
         <div className="flex items-baseline justify-between">
           <h2 className="font-serif text-2xl font-medium text-[#1C1917]">Explorer Badges</h2>

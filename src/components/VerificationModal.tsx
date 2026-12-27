@@ -4,18 +4,23 @@ import type { UserAccount, VerificationFlowKind } from '../types/rbac';
 import {
   DEMO_EMAIL_OTP,
   DEMO_PHONE_OTP,
+  isValidPhone,
   simulateEmailOtpVerification,
   simulateFaceAuthVerification,
   simulateIdentityVerification,
   simulatePhoneOtpVerification,
   simulateStudentVerification,
 } from '../services/verificationService';
+import { useModalBehavior } from '../hooks/useModalBehavior';
 
 interface VerificationModalProps {
   flow: VerificationFlowKind | null;
   user: UserAccount | null;
   onClose: () => void;
-  onApplyVerification: (updater: (user: UserAccount) => UserAccount, nextRole?: 'student' | 'traveller' | 'contributor' | 'reviewer') => void;
+  onApplyVerification: (
+    updater: (user: UserAccount) => UserAccount,
+    nextRole?: 'student' | 'traveller' | 'contributor' | 'reviewer',
+  ) => void;
   onRequestGovtAdmin: (details: {
     name: string;
     officialEmail: string;
@@ -32,13 +37,14 @@ export function VerificationModal({
   onApplyVerification,
   onRequestGovtAdmin,
 }: VerificationModalProps) {
+  useModalBehavior(Boolean(flow && user), onClose);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Inputs
   const [otp, setOtp] = useState('');
-  const [phone, setPhone] = useState(user?.phone ?? '+91 98480 12345');
+  const [phone, setPhone] = useState(user?.phone ?? '');
   const [institution, setInstitution] = useState('');
   const [studentIdOrEmail, setStudentIdOrEmail] = useState('');
   const [identityMethod, setIdentityMethod] = useState<'aadhaar_face_sim' | 'passport_sim'>(
@@ -55,16 +61,8 @@ export function VerificationModal({
     setSuccessMsg('');
     setOtp('');
     setConsent(false);
-    setPhone(user?.phone ?? '+91 98480 12345');
+    setPhone(user?.phone ?? '');
   }, [flow, user]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (flow) window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [flow, onClose]);
 
   if (!flow || !user) return null;
 
@@ -77,7 +75,11 @@ export function VerificationModal({
     if (!res.success) return setError(res.message);
     onApplyVerification((u) => ({
       ...u,
-      verifications: { ...u.verifications, emailVerified: true, emailVerifiedAt: res.completedAt },
+      verifications: {
+        ...u.verifications,
+        emailVerified: true,
+        emailVerifiedAt: `${res.completedAt} (simulated)`,
+      },
     }));
     setSuccessMsg(`${res.message} Reference: ${res.referenceId}`);
   };
@@ -96,7 +98,11 @@ export function VerificationModal({
         ...u.roles,
         reviewer: u.roles.reviewer === 'none' ? 'basic' : u.roles.reviewer,
       },
-      verifications: { ...u.verifications, phoneVerified: true, phoneVerifiedAt: res.completedAt },
+      verifications: {
+        ...u.verifications,
+        phoneVerified: true,
+        phoneVerifiedAt: `${res.completedAt} (simulated)`,
+      },
     }));
     setSuccessMsg(`${res.message} Reference: ${res.referenceId}`);
   };
@@ -121,7 +127,7 @@ export function VerificationModal({
       }),
       'student',
     );
-    setSuccessMsg(`Verified Student badge unlocked automatically. Ref: ${res.referenceId}`);
+    setSuccessMsg(`${res.message} Ref: ${res.referenceId}`);
   };
 
   const handleVisitorIdentity = async (e: React.FormEvent) => {
@@ -140,28 +146,41 @@ export function VerificationModal({
           identityVerified: true,
           identityMethod,
           identityRef: res.referenceId,
-          identityVerifiedAt: res.completedAt,
+          identityVerifiedAt: `${res.completedAt} (simulated)`,
         },
       }),
       'traveller',
     );
-    setSuccessMsg(`Verified Visitor badge unlocked automatically. Ref: ${res.referenceId}`);
+    setSuccessMsg(`${res.message} Ref: ${res.referenceId}`);
   };
 
   const handleContributorFaceAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError('');
 
-    // Simulate remaining prerequisites cleanly while reusing completed verifications
+    if (!user.verifications.phoneVerified) {
+      if (!isValidPhone(phone)) {
+        return setError('Enter a valid phone number (10–15 digits) before continuing.');
+      }
+      if (otp.trim() !== DEMO_PHONE_OTP) {
+        return setError(`Enter the simulated SMS code (${DEMO_PHONE_OTP}). Invalid codes are rejected.`);
+      }
+    }
+
+    setLoading(true);
     let phoneRefDate = user.verifications.phoneVerifiedAt;
     let idRef = user.verifications.identityRef;
     let idDate = user.verifications.identityVerifiedAt;
 
     if (!user.verifications.phoneVerified) {
-      const pRes = await simulatePhoneOtpVerification(phone, DEMO_PHONE_OTP);
-      phoneRefDate = pRes.completedAt;
+      const pRes = await simulatePhoneOtpVerification(phone, otp);
+      if (!pRes.success) {
+        setLoading(false);
+        return setError(pRes.message);
+      }
+      phoneRefDate = `${pRes.completedAt} (simulated)`;
     }
+
     if (!user.verifications.identityVerified) {
       const iRes = await simulateIdentityVerification(identityMethod, consent);
       if (!iRes.success) {
@@ -169,7 +188,7 @@ export function VerificationModal({
         return setError(iRes.message);
       }
       idRef = iRes.referenceId;
-      idDate = iRes.completedAt;
+      idDate = `${iRes.completedAt} (simulated)`;
     }
 
     const fRes = await simulateFaceAuthVerification(consent);
@@ -190,36 +209,37 @@ export function VerificationModal({
           ...u.verifications,
           emailVerified: true,
           phoneVerified: true,
-          phoneVerifiedAt: phoneRefDate ?? fRes.completedAt,
+          phoneVerifiedAt: phoneRefDate ?? `${fRes.completedAt} (simulated)`,
           identityVerified: true,
           identityMethod: u.verifications.identityMethod ?? identityMethod,
           identityRef: idRef,
-          identityVerifiedAt: idDate ?? fRes.completedAt,
+          identityVerifiedAt: idDate ?? `${fRes.completedAt} (simulated)`,
           faceAuthVerified: true,
           faceAuthRef: fRes.referenceId,
-          faceAuthVerifiedAt: fRes.completedAt,
+          faceAuthVerifiedAt: `${fRes.completedAt} (simulated)`,
         },
       }),
       'contributor',
     );
-    setSuccessMsg(
-      `Simulated verification passed (${fRes.referenceId}). Destination Contributor access is now unlocked automatically. New destinations still require admin moderation.`,
-    );
+    setSuccessMsg(`${fRes.message} Ref: ${fRes.referenceId}. Submissions remain subject to admin moderation.`);
   };
 
   const handleReviewerVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError('');
-    if (!evidenceNote.trim()) {
-      setLoading(false);
-      return setError('Describe your initial visit evidence (e.g., ticket ref or dated geotagged photo).');
+    if (evidenceNote.trim().length < 10) {
+      return setError('Describe your visit evidence (at least 10 characters, e.g., ticket ref or dated photo summary).');
     }
+    if (!user.verifications.phoneVerified && (!isValidPhone(phone) || otp.trim() !== DEMO_PHONE_OTP)) {
+      return setError(`Verify your phone number first using the simulated code (${DEMO_PHONE_OTP}).`);
+    }
+
+    setLoading(true);
     const res = user.verifications.identityVerified
       ? {
           success: true,
           referenceId: user.verifications.identityRef ?? 'SIM-REUSED',
-          message: 'Existing identity verification reused.',
+          message: 'Existing simulated identity check reused.',
           completedAt: user.verifications.identityVerifiedAt ?? 'Today',
         }
       : await simulateIdentityVerification(identityMethod, consent);
@@ -230,6 +250,7 @@ export function VerificationModal({
     onApplyVerification(
       (u) => ({
         ...u,
+        phone: u.phone || phone.trim(),
         roles: {
           ...u.roles,
           traveller: 'verified',
@@ -247,20 +268,22 @@ export function VerificationModal({
       }),
       'reviewer',
     );
-    setSuccessMsg(`Verified Reviewer badge unlocked (Ref: ${res.referenceId}). Individual reviews remain subject to moderation.`);
+    setSuccessMsg(
+      `Simulated Verified Reviewer status unlocked (Ref: ${res.referenceId}). Individual reviews and visit evidence remain subject to moderation.`,
+    );
   };
 
   const handleGovtRequest = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!department.trim() || !designation.trim()) {
-      return setError('Please provide your official department and designation.');
+    if (!department.trim() || !designation.trim() || !jurisdiction.trim()) {
+      return setError('Please provide official department, designation, and assigned jurisdiction.');
     }
     onRequestGovtAdmin({
       name: user.name,
       officialEmail: user.email,
       department: department.trim(),
       designation: designation.trim(),
-      jurisdiction: jurisdiction.trim() || 'Regional Tourism Zone',
+      jurisdiction: jurisdiction.trim(),
     });
     setSuccessMsg(
       'Government / Tourism Admin request submitted. It requires Super Admin approval before admin permissions unlock.',
@@ -268,12 +291,12 @@ export function VerificationModal({
   };
 
   const TITLES: Record<VerificationFlowKind, string> = {
-    email_otp: 'Verify Email Address',
-    phone_otp: 'Verify Phone Number',
-    student_institutional: 'Upgrade to Verified Student',
-    identity_visitor: 'Verified Visitor Identity Check',
-    contributor_face_auth: 'Destination Contributor Verification',
-    reviewer_verified: 'Upgrade to Verified Reviewer',
+    email_otp: 'Simulated Email Verification',
+    phone_otp: 'Simulated Phone Verification',
+    student_institutional: 'Simulated Student Verification',
+    identity_visitor: 'Simulated Visitor Identity Check',
+    contributor_face_auth: 'Simulated Contributor Verification',
+    reviewer_verified: 'Simulated Verified Reviewer Upgrade',
     govt_admin_request: 'Government / Tourism Admin Request',
   };
 
@@ -292,7 +315,7 @@ export function VerificationModal({
         <div className="flex items-start justify-between gap-4 border-b border-[#E6E0D5] pb-4">
           <div>
             <p className="text-xs uppercase tracking-[0.12em] text-[#8A5A18]">
-              Simulated Prototype Verification
+              Simulated Flow — Not Real Verification
             </p>
             <h2 className="mt-1 font-serif text-2xl font-medium text-[#1C1917]">{TITLES[flow]}</h2>
           </div>
@@ -306,17 +329,19 @@ export function VerificationModal({
           </button>
         </div>
 
-        {/* Honest Prototype Disclaimer */}
         <div className="mt-4 flex items-start gap-2.5 rounded-md bg-[#F2EFE9] p-3 text-xs leading-relaxed text-[#57534E]">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A5F]" />
           <p>
-            <strong>Simulated flow only:</strong> No real UIDAI Aadhaar, Passport, or SMS API is
-            connected. Do not enter real Aadhaar numbers, passport details, or biometric data.
+            <strong>Prototype disclaimer:</strong> No real email OTP, SMS OTP, UIDAI Aadhaar, or
+            Passport API is connected. Never enter real Aadhaar numbers, passport scans, or
+            biometric information.
           </p>
         </div>
 
         {error && (
-          <p className="mt-4 rounded-md bg-[#8C2D2D]/10 px-3 py-2 text-xs text-[#8C2D2D]">{error}</p>
+          <p role="alert" className="mt-4 rounded-md bg-[#8C2D2D]/10 px-3 py-2 text-xs text-[#8C2D2D]">
+            {error}
+          </p>
         )}
 
         {successMsg ? (
@@ -338,16 +363,17 @@ export function VerificationModal({
             {flow === 'email_otp' && (
               <form onSubmit={handleEmailVerify} className="space-y-4">
                 <p className="text-sm text-[#57534E]">
-                  Demo OTP for <strong>{user.email}</strong>:{' '}
+                  Simulated code for <strong>{user.email}</strong>:{' '}
                   <code className="font-mono font-semibold text-[#1C1917]">{DEMO_EMAIL_OTP}</code>
                 </p>
                 <input
                   type="text"
+                  inputMode="numeric"
                   maxLength={6}
                   required
                   value={otp}
                   onChange={(e) => setOtp(e.target.value)}
-                  placeholder={DEMO_EMAIL_OTP}
+                  placeholder="Enter 6-digit code"
                   className="w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-center font-mono text-lg tracking-[0.2em]"
                 />
                 <button
@@ -356,7 +382,7 @@ export function VerificationModal({
                   className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4]"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Verify Email
+                  Run Simulated Email Check
                 </button>
               </form>
             )}
@@ -364,26 +390,29 @@ export function VerificationModal({
             {flow === 'phone_otp' && (
               <form onSubmit={handlePhoneVerify} className="space-y-4">
                 <label className="block text-sm">
-                  <span className="font-medium text-[#1C1917]">Phone Number</span>
+                  <span className="font-medium text-[#1C1917]">Phone Number *</span>
                   <input
                     type="tel"
                     required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98480 12345"
                     className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 font-mono text-sm"
                   />
                 </label>
                 <p className="text-xs text-[#57534E]">
-                  Demo SMS OTP:{' '}
-                  <code className="font-mono font-semibold text-[#1C1917]">{DEMO_PHONE_OTP}</code>
+                  Simulated SMS code:{' '}
+                  <code className="font-mono font-semibold text-[#1C1917]">{DEMO_PHONE_OTP}</code>{' '}
+                  (other codes are rejected).
                 </p>
                 <input
                   type="text"
+                  inputMode="numeric"
                   maxLength={6}
                   required
                   value={otp}
                   onChange={(e) => setOtp(e.target.value)}
-                  placeholder={DEMO_PHONE_OTP}
+                  placeholder="Enter 6-digit code"
                   className="w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-center font-mono text-lg tracking-[0.2em]"
                 />
                 <button
@@ -392,7 +421,7 @@ export function VerificationModal({
                   className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4]"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Verify Phone & Unlock Basic Reviewer
+                  Verify Phone (Simulated) & Unlock Basic Reviewer
                 </button>
               </form>
             )}
@@ -409,7 +438,7 @@ export function VerificationModal({
                     required
                     value={institution}
                     onChange={(e) => setInstitution(e.target.value)}
-                    placeholder="e.g., Osmania University / NIT Warangal"
+                    placeholder="e.g., Osmania University"
                     className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm"
                   />
                 </label>
@@ -422,7 +451,7 @@ export function VerificationModal({
                     required
                     value={studentIdOrEmail}
                     onChange={(e) => setStudentIdOrEmail(e.target.value)}
-                    placeholder="e.g., student@university.edu or Roll Ref"
+                    placeholder="e.g., student@university.edu"
                     className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm"
                   />
                 </label>
@@ -440,7 +469,7 @@ export function VerificationModal({
             {flow === 'identity_visitor' && (
               <form onSubmit={handleVisitorIdentity} className="space-y-4">
                 <div className="space-y-2">
-                  <p className="text-sm font-medium text-[#1C1917]">Select verification pathway</p>
+                  <p className="text-sm font-medium text-[#1C1917]">Select planned pathway</p>
                   <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[#D6CEBE] bg-white p-3 text-xs">
                     <input
                       type="radio"
@@ -454,7 +483,7 @@ export function VerificationModal({
                         Indian Resident — Authorized Aadhaar Face Auth (Planned / Simulated)
                       </strong>
                       <span className="mt-0.5 block text-[#57534E]">
-                        Future integration will use a legally authorized UIDAI verification partner.
+                        Future backend integration via legally permitted UIDAI partner.
                       </span>
                     </span>
                   </label>
@@ -468,10 +497,10 @@ export function VerificationModal({
                     />
                     <span>
                       <strong className="text-[#1C1917]">
-                        Foreign Visitor — Passport Verification Flow (Planned / Simulated)
+                        Foreign Visitor — Passport KYC Flow (Planned / Simulated)
                       </strong>
                       <span className="mt-0.5 block text-[#57534E]">
-                        Future backend KYC partner returns only a masked verification status.
+                        Future partner returns masked verification status only.
                       </span>
                     </span>
                   </label>
@@ -485,8 +514,8 @@ export function VerificationModal({
                     className="mt-0.5"
                   />
                   <span>
-                    I consent to running a <strong>simulated</strong> identity verification check.
-                    No raw Aadhaar number, passport copy, or biometric data is stored.
+                    I consent to running a <strong>simulated</strong> check. No raw Aadhaar number,
+                    passport scan, or biometric data is stored.
                   </span>
                 </label>
 
@@ -503,37 +532,55 @@ export function VerificationModal({
 
             {flow === 'contributor_face_auth' && (
               <form onSubmit={handleContributorFaceAuth} className="space-y-4">
-                <div className="rounded-md bg-[#F2EFE9] p-3.5 text-xs space-y-1.5">
-                  <p className="font-medium text-[#1C1917]">Your reused verification checklist:</p>
+                <div className="space-y-1.5 rounded-md bg-[#F2EFE9] p-3.5 text-xs">
+                  <p className="font-medium text-[#1C1917]">Reused verification checklist:</p>
                   <p className={user.verifications.emailVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-                    {user.verifications.emailVerified ? '✓' : '○'} Email OTP verified (reused)
+                    {user.verifications.emailVerified ? '✓' : '○'} Email check (reused, simulated)
                   </p>
                   <p className={user.verifications.phoneVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-                    {user.verifications.phoneVerified ? '✓' : '○'} Phone number verification
+                    {user.verifications.phoneVerified ? '✓' : '○'} Phone OTP check (simulated)
                   </p>
                   <p className={user.verifications.identityVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-                    {user.verifications.identityVerified ? '✓' : '○'} Identity check (reused if completed)
+                    {user.verifications.identityVerified ? '✓' : '○'} Identity check (reused if done)
                   </p>
                   <p className={user.verifications.faceAuthVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-                    {user.verifications.faceAuthVerified ? '✓' : '○'} Authorized Aadhaar Face Auth (simulated)
+                    {user.verifications.faceAuthVerified ? '✓' : '○'} Face Auth pathway (simulated only)
                   </p>
                 </div>
 
                 {!user.verifications.phoneVerified && (
-                  <label className="block text-sm">
-                    <span className="font-medium text-[#1C1917]">Phone Number (simulated verify)</span>
-                    <input
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 font-mono text-sm"
-                    />
-                  </label>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="block text-xs">
+                      <span className="font-medium text-[#1C1917]">Phone Number *</span>
+                      <input
+                        type="tel"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="+91 98480 12345"
+                        className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 font-mono text-sm"
+                      />
+                    </label>
+                    <label className="block text-xs">
+                      <span className="font-medium text-[#1C1917]">
+                        Simulated Code ({DEMO_PHONE_OTP}) *
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        value={otp}
+                        onChange={(e) => setOtp(e.target.value)}
+                        placeholder="6-digit code"
+                        className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 font-mono text-sm"
+                      />
+                    </label>
+                  </div>
                 )}
 
                 {!user.verifications.identityVerified && (
-                  <div className="flex items-center gap-4 text-xs">
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
                     <label className="flex items-center gap-1.5">
                       <input
                         type="radio"
@@ -561,10 +608,9 @@ export function VerificationModal({
                     className="mt-0.5"
                   />
                   <span>
-                    I initiate this <strong>simulated</strong> Aadhaar Face Authentication &
-                    identity check with consent. I understand real UIDAI integration happens later
-                    through authorized backend APIs, and newly submitted destinations still require
-                    admin moderation.
+                    I initiate this <strong>simulated</strong> contributor verification with
+                    consent. Real UIDAI integration is future backend work; all submitted
+                    destinations require admin moderation.
                   </span>
                 </label>
 
@@ -574,7 +620,7 @@ export function VerificationModal({
                   className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4]"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Simulate Verification & Unlock Contributor
+                  Complete Simulated Check & Unlock Contributor
                 </button>
               </form>
             )}
@@ -582,13 +628,43 @@ export function VerificationModal({
             {flow === 'reviewer_verified' && (
               <form onSubmit={handleReviewerVerify} className="space-y-4">
                 <p className="text-xs text-[#57534E]">
-                  Identity verification alone does not make a review genuine. Visit evidence and
-                  moderation remain mandatory for Verified Reviewer submissions.
+                  Identity verification alone never makes a review genuine—visit evidence and
+                  content moderation remain required.
                 </p>
+                {!user.verifications.phoneVerified && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="block text-xs">
+                      <span className="font-medium text-[#1C1917]">Phone Number *</span>
+                      <input
+                        type="tel"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="+91 98480 12345"
+                        className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 font-mono text-sm"
+                      />
+                    </label>
+                    <label className="block text-xs">
+                      <span className="font-medium text-[#1C1917]">
+                        Simulated Code ({DEMO_PHONE_OTP}) *
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        value={otp}
+                        onChange={(e) => setOtp(e.target.value)}
+                        placeholder="6-digit code"
+                        className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 font-mono text-sm"
+                      />
+                    </label>
+                  </div>
+                )}
                 {user.verifications.identityVerified ? (
                   <p className="rounded-md bg-[#1B4D3E]/10 p-3 text-xs text-[#1B4D3E]">
-                    ✓ Your existing identity verification ({user.verifications.identityRef}) will be
-                    reused automatically.
+                    ✓ Existing simulated identity ref ({user.verifications.identityRef}) will be
+                    reused.
                   </p>
                 ) : (
                   <label className="flex items-start gap-2.5 text-xs text-[#292524]">
@@ -605,13 +681,13 @@ export function VerificationModal({
                   </label>
                 )}
                 <label className="block text-sm">
-                  <span className="font-medium text-[#1C1917]">Initial Visit Evidence Reference *</span>
+                  <span className="font-medium text-[#1C1917]">Initial Visit Evidence Summary *</span>
                   <textarea
                     rows={3}
                     required
                     value={evidenceNote}
                     onChange={(e) => setEvidenceNote(e.target.value)}
-                    placeholder="e.g., ASI entry ticket ref, timestamped photo description, or local guide receipt"
+                    placeholder="e.g., Entry ticket ref or dated photograph description (pending moderator review)"
                     className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm"
                   />
                 </label>
@@ -621,7 +697,7 @@ export function VerificationModal({
                   className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4]"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Unlock Verified Reviewer Badge
+                  Unlock Verified Reviewer (Simulated)
                 </button>
               </form>
             )}
@@ -631,8 +707,8 @@ export function VerificationModal({
                 <div className="flex items-start gap-2 rounded-md bg-[#ECE7DD] p-3 text-xs text-[#292524]">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#8A5A18]" />
                   <span>
-                    Government / Tourism Admin accounts cannot be auto-unlocked. Your request goes
-                    to the Super Admin approval queue.
+                    Government / Tourism Admin accounts cannot self-activate. Requests require
+                    Super Admin approval.
                   </span>
                 </div>
                 <input
@@ -653,9 +729,10 @@ export function VerificationModal({
                 />
                 <input
                   type="text"
+                  required
                   value={jurisdiction}
                   onChange={(e) => setJurisdiction(e.target.value)}
-                  placeholder="Assigned region / district"
+                  placeholder="Assigned state (e.g., Andhra Pradesh)"
                   className="w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm"
                 />
                 <button

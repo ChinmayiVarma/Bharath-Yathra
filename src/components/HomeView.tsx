@@ -4,6 +4,7 @@ import type { RoleCategory, UserAccount } from '../types/rbac';
 import { HERO_IMAGE } from '../data/destinations';
 import { ROLE_CATEGORIES } from '../data/rbacSeed';
 import { DestinationMedia } from './DestinationMedia';
+import { isAuthorizedAdmin } from '../utils/permissions';
 
 interface HomeViewProps {
   destinations: Destination[];
@@ -82,7 +83,19 @@ export function HomeView({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => onSelectCategory(currentUser.roles.admin === 'super_admin' || currentUser.roles.admin === 'govt_admin' ? 'admin' : currentUser.roles.contributor ? 'contributor' : currentUser.roles.student !== 'none' ? 'student' : 'traveller')}
+                    onClick={() =>
+                      onSelectCategory(
+                        isAuthorizedAdmin(currentUser)
+                          ? 'admin'
+                          : currentUser.roles.contributor
+                            ? 'contributor'
+                            : currentUser.roles.reviewer !== 'none'
+                              ? 'reviewer'
+                              : currentUser.roles.student !== 'none'
+                                ? 'student'
+                                : 'traveller',
+                      )
+                    }
                     className="rounded-md border border-[#D6CEBE] bg-white px-4 py-2.5 text-sm font-medium text-[#1C1917] transition-colors hover:bg-[#F2EFE9] whitespace-nowrap shrink-0"
                   >
                     Open My Dashboard ({currentUser.name.split(' ')[0]})
@@ -106,7 +119,8 @@ export function HomeView({
               />
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-5">
                 <p className="font-serif text-sm italic text-[#FAF8F4]">
-                  Gandikota Gorge & Fort, Andhra Pradesh — documented and safety-indexed by the community
+                  Gandikota Gorge &amp; Fort, Andhra Pradesh — sample heritage entry; field safety
+                  data not yet verified
                 </p>
               </div>
             </div>
@@ -241,7 +255,10 @@ export function HomeView({
                 {dest.name}
               </h3>
               <p className="mt-1 font-mono text-xs text-[#78716C] tabular-nums">
-                Safety {dest.safety.overall}/100 · {dest.verifications} verified
+                {dest.safety.safetyVerified && dest.safety.overall !== null
+                  ? `Safety ${dest.safety.overall}/100`
+                  : 'Safety: Not yet verified'}
+                {dest.isSampleData ? ' · Sample' : ` · ${dest.verifications} endorsed`}
               </p>
             </article>
           ))}

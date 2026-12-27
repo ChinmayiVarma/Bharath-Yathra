@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Search, Bookmark, ArrowUpRight, MapPin } from 'lucide-react';
 import type { Category, Destination, Region } from '../types';
 import { HERO_IMAGE } from '../data/destinations';
@@ -7,6 +7,15 @@ import { DestinationMedia } from './DestinationMedia';
 interface ExploreViewProps {
   destinations: Destination[];
   bookmarks: string[];
+  query: string;
+  selectedRegion: 'All' | Region;
+  selectedCategory: 'All' | Category;
+  savedOnly: boolean;
+  onQueryChange: (q: string) => void;
+  onRegionChange: (r: 'All' | Region) => void;
+  onCategoryChange: (c: 'All' | Category) => void;
+  onSavedOnlyChange: (val: boolean) => void;
+  onResetFilters: () => void;
   onSelectDestination: (id: string) => void;
   onToggleBookmark: (id: string) => void;
   onOpenMap: () => void;
@@ -25,17 +34,21 @@ const CATEGORIES: ('All' | Category)[] = [
 export function ExploreView({
   destinations,
   bookmarks,
+  query,
+  selectedRegion,
+  selectedCategory,
+  savedOnly,
+  onQueryChange,
+  onRegionChange,
+  onCategoryChange,
+  onSavedOnlyChange,
+  onResetFilters,
   onSelectDestination,
   onToggleBookmark,
   onOpenMap,
   onOpenLearn,
 }: ExploreViewProps) {
-  const [query, setQuery] = useState('');
-  const [selectedRegion, setSelectedRegion] = useState<'All' | Region>('All');
-  const [selectedCategory, setSelectedCategory] = useState<'All' | Category>('All');
-  const [savedOnly, setSavedOnly] = useState(false);
-
-  const totalVerifications = useMemo(
+  const totalEndorsements = useMemo(
     () => destinations.reduce((acc, d) => acc + d.verifications, 0),
     [destinations],
   );
@@ -50,6 +63,7 @@ export function ExploreView({
       return (
         d.name.toLowerCase().includes(q) ||
         d.state.toLowerCase().includes(q) ||
+        d.district.toLowerCase().includes(q) ||
         d.summary.toLowerCase().includes(q) ||
         d.category.toLowerCase().includes(q)
       );
@@ -62,20 +76,20 @@ export function ExploreView({
 
   return (
     <div className="w-full">
-      {/* Institutional Editorial Hero */}
       <section className="mx-auto max-w-6xl px-6 pt-10 pb-12 sm:px-8 lg:pt-14">
         <div className="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12">
           <div className="flex flex-col justify-between lg:col-span-6">
             <div>
               <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">
-                Community Heritage Atlas · India
+                Sample Heritage Catalog · Prototype
               </p>
               <h1 className="mt-4 font-serif text-4xl font-medium leading-[1.08] tracking-tight text-[#1C1917] sm:text-5xl lg:text-[3.4rem]">
-                India’s hidden places, mapped and verified by travellers.
+                India’s hidden places, curated for responsible travel.
               </h1>
               <p className="mt-5 max-w-xl text-base leading-relaxed text-[#57534E]">
-                Explore stepwells, river islands, canyon forts, and living craft villages—backed
-                by peer verifications, field safety assessments, and interactive cultural learning.
+                Explore stepwells, river islands, canyon forts, and living craft villages. Sample
+                catalog entries are labelled honestly—live safety ratings are marked not yet
+                verified until connected to official sources.
               </p>
             </div>
 
@@ -109,43 +123,41 @@ export function ExploreView({
               />
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-5">
                 <p className="font-serif text-sm italic text-[#FAF8F4]">
-                  Featured entry: Gandikota Gorge & Fort, Andhra Pradesh
+                  Sample entry: Gandikota Gorge & Fort, YSR Kadapa, Andhra Pradesh
                 </p>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Clean full-width operational strip */}
         <div className="mt-10 grid grid-cols-2 gap-6 border-y border-[#E6E0D5] py-5 sm:grid-cols-4">
           <div>
             <p className="font-mono text-2xl font-medium text-[#1C1917] tabular-nums">
               {destinations.length}
             </p>
-            <p className="mt-0.5 text-xs text-[#57534E]">Documented heritage sites</p>
+            <p className="mt-0.5 text-xs text-[#57534E]">Catalog destinations (sample)</p>
           </div>
           <div>
             <p className="font-mono text-2xl font-medium text-[#1C1917] tabular-nums">
-              {totalVerifications.toLocaleString()}
+              {totalEndorsements}
             </p>
-            <p className="mt-0.5 text-xs text-[#57534E]">Community verifications</p>
+            <p className="mt-0.5 text-xs text-[#57534E]">Session peer endorsements</p>
           </div>
           <div>
             <p className="font-mono text-2xl font-medium text-[#1C1917] tabular-nums">
-              5 Regions
+              {filtered.length}
             </p>
-            <p className="mt-0.5 text-xs text-[#57534E]">Across mainland & Northeast</p>
+            <p className="mt-0.5 text-xs text-[#57534E]">Matching current filters</p>
           </div>
           <div>
             <p className="font-mono text-2xl font-medium text-[#1C1917] tabular-nums">
               112 / 1363
             </p>
-            <p className="mt-0.5 text-xs text-[#57534E]">Emergency & tourist helplines</p>
+            <p className="mt-0.5 text-xs text-[#57534E]">National helplines</p>
           </div>
         </div>
       </section>
 
-      {/* Search & Filter Controls */}
       <section className="mx-auto max-w-6xl px-6 pb-20 sm:px-8">
         <div className="flex flex-col gap-4 border-b border-[#E6E0D5] pb-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative w-full lg:max-w-sm">
@@ -153,8 +165,8 @@ export function ExploreView({
             <input
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search places, states, or heritage..."
+              onChange={(e) => onQueryChange(e.target.value)}
+              placeholder="Search place, district, state..."
               className="w-full rounded-md border border-[#D6CEBE] bg-white py-2 pl-9 pr-3 text-sm text-[#1C1917] placeholder:text-[#78716C] focus:border-[#1E3A5F] focus:outline-none"
             />
           </div>
@@ -165,7 +177,7 @@ export function ExploreView({
                 <button
                   key={region}
                   type="button"
-                  onClick={() => setSelectedRegion(region)}
+                  onClick={() => onRegionChange(region)}
                   className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     selectedRegion === region
                       ? 'bg-white text-[#1C1917] shadow-xs'
@@ -179,7 +191,7 @@ export function ExploreView({
 
             <button
               type="button"
-              onClick={() => setSavedOnly((prev) => !prev)}
+              onClick={() => onSavedOnlyChange(!savedOnly)}
               className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 savedOnly
                   ? 'border-[#1E3A5F] bg-[#1E3A5F] text-[#FAF8F4]'
@@ -192,13 +204,12 @@ export function ExploreView({
           </div>
         </div>
 
-        {/* Category Filter Line */}
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
           {CATEGORIES.map((category) => (
             <button
               key={category}
               type="button"
-              onClick={() => setSelectedCategory(category)}
+              onClick={() => onCategoryChange(category)}
               className={`border-b pb-1 transition-colors whitespace-nowrap shrink-0 ${
                 selectedCategory === category
                   ? 'border-[#1E3A5F] font-medium text-[#1E3A5F]'
@@ -211,27 +222,21 @@ export function ExploreView({
         </div>
 
         {filtered.length === 0 ? (
-          <div className="mt-16 py-16 text-center">
-            <h2 className="font-serif text-2xl font-medium text-[#1C1917]">No matching places</h2>
+          <div className="mt-16 rounded-lg border border-dashed border-[#D6CEBE] py-16 text-center">
+            <h2 className="font-serif text-2xl font-medium text-[#1C1917]">No matching destinations</h2>
             <p className="mt-2 text-sm text-[#57534E]">
-              Try clearing one of your region, category, or saved filters.
+              Try clearing your search term, region, category, or saved filter.
             </p>
             <button
               type="button"
-              onClick={() => {
-                setQuery('');
-                setSelectedRegion('All');
-                setSelectedCategory('All');
-                setSavedOnly(false);
-              }}
+              onClick={onResetFilters}
               className="mt-5 rounded-md border border-[#D6CEBE] px-4 py-2 text-sm font-medium text-[#1C1917] hover:bg-[#F2EFE9]"
             >
-              Reset filters
+              Reset all filters
             </button>
           </div>
         ) : (
           <div className="mt-10 space-y-14">
-            {/* Tier 1: Lead Editorial Story */}
             {leadDestination && (
               <article
                 className="group grid cursor-pointer grid-cols-1 items-center gap-8 border-b border-[#E6E0D5] pb-12 lg:grid-cols-12"
@@ -245,12 +250,14 @@ export function ExploreView({
                   />
                 </div>
                 <div className="lg:col-span-5">
-                  <div className="flex items-center gap-2 text-xs text-[#57534E]">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
                     <span>{leadDestination.region} India</span>
                     <span aria-hidden="true">·</span>
                     <span>{leadDestination.category}</span>
                     <span aria-hidden="true">·</span>
-                    <span>Safety {leadDestination.safety.tier}</span>
+                    <span>
+                      Safety: {leadDestination.safety.safetyVerified ? leadDestination.safety.tier : 'Not yet verified'}
+                    </span>
                   </div>
                   <h2 className="mt-3 font-serif text-3xl font-medium tracking-tight text-[#1C1917] group-hover:text-[#1E3A5F]">
                     {leadDestination.name}
@@ -259,8 +266,7 @@ export function ExploreView({
                     {leadDestination.summary}
                   </p>
                   <p className="mt-5 font-mono text-xs text-[#57534E] tabular-nums">
-                    {leadDestination.state} · {leadDestination.bestSeason} ·{' '}
-                    {leadDestination.verifications} verifications
+                    {leadDestination.district}, {leadDestination.state} · {leadDestination.bestSeason}
                   </p>
                   <div className="mt-6 flex items-center gap-5">
                     <span className="inline-flex items-center gap-1 text-sm font-medium text-[#1E3A5F]">
@@ -286,7 +292,6 @@ export function ExploreView({
               </article>
             )}
 
-            {/* Tier 2: Secondary Featured Grid */}
             {secondaryDestinations.length > 0 && (
               <div className="grid grid-cols-1 gap-x-8 gap-y-10 md:grid-cols-3">
                 {secondaryDestinations.map((dest) => {
@@ -300,7 +305,7 @@ export function ExploreView({
                       <DestinationMedia destination={dest} className="rounded-lg" />
                       <div className="mt-4 flex items-center justify-between gap-2 text-xs text-[#57534E]">
                         <span className="truncate">
-                          {dest.state} · {dest.category}
+                          {dest.district}, {dest.state}
                         </span>
                         <button
                           type="button"
@@ -321,7 +326,9 @@ export function ExploreView({
                         {dest.summary}
                       </p>
                       <p className="mt-auto pt-4 font-mono text-xs text-[#57534E] tabular-nums">
-                        Safety {dest.safety.overall}/100 · {dest.verifications} verified
+                        {dest.safety.overall !== null
+                          ? `Safety ${dest.safety.overall}/100`
+                          : 'Safety: Not yet verified'}
                       </p>
                     </article>
                   );
@@ -329,7 +336,6 @@ export function ExploreView({
               </div>
             )}
 
-            {/* Tier 3: Additional Catalog Entries */}
             {archiveDestinations.length > 0 && (
               <section className="border-t border-[#E6E0D5] pt-12">
                 <h2 className="font-serif text-2xl font-medium text-[#1C1917]">
@@ -344,13 +350,13 @@ export function ExploreView({
                     >
                       <DestinationMedia destination={dest} className="rounded-md" />
                       <p className="mt-3 text-xs text-[#57534E]">
-                        {dest.region} · {dest.state}
+                        {dest.district}, {dest.state}
                       </p>
                       <h3 className="mt-1 font-serif text-lg font-medium text-[#1C1917] group-hover:text-[#1E3A5F]">
                         {dest.name}
                       </h3>
                       <p className="mt-1.5 font-mono text-xs text-[#57534E] tabular-nums">
-                        {dest.era} · {dest.safety.tier} safety
+                        {dest.safety.safetyVerified ? `Safety: ${dest.safety.tier}` : 'Safety: Unverified'}
                       </p>
                     </article>
                   ))}

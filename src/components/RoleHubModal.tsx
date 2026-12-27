@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
 import { X, CheckCircle2, ArrowRight, Lock } from 'lucide-react';
 import type { RoleCategory, UserAccount, VerificationFlowKind } from '../types/rbac';
+import { useModalBehavior } from '../hooks/useModalBehavior';
 
 interface RoleHubModalProps {
   isOpen: boolean;
@@ -21,13 +21,7 @@ export function RoleHubModal({
   onActivateBasicStudent,
   onActivateBasicReviewer,
 }: RoleHubModalProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  useModalBehavior(Boolean(isOpen && user), onClose);
 
   if (!isOpen || !user) return null;
 
@@ -39,39 +33,51 @@ export function RoleHubModal({
       title: 'Students / Learners',
       status:
         user.roles.student === 'verified'
-          ? 'Verified Student'
+          ? 'Verified Student (Sim)'
           : user.roles.student === 'basic'
-            ? 'Basic Student'
+            ? 'Basic Student (Sim)'
             : 'Not active',
       unlocked: user.roles.student !== 'none',
-      reused: [v.emailVerified ? 'Email verified' : null].filter(Boolean) as string[],
+      reused: [v.emailVerified ? 'Email check (sim)' : null].filter(Boolean) as string[],
       needed:
         user.roles.student === 'verified'
-          ? 'All student perks unlocked (no Aadhaar/passport needed).'
-          : 'Institution name + student ID or college email for Verified badge.',
+          ? 'Institutional badge unlocked (no Aadhaar/passport needed).'
+          : user.roles.student === 'basic'
+            ? 'Add institution name & student ID/email for Verified Student status.'
+            : 'Complete simulated email verification to unlock Basic Student.',
       primaryActionLabel:
         user.roles.student === 'none'
-          ? 'Activate Basic Student'
+          ? v.emailVerified
+            ? 'Activate Basic Student'
+            : 'Verify Email (Sim)'
           : user.roles.student === 'basic'
             ? 'Upgrade to Verified'
             : 'Open Dashboard',
       onAction: () => {
         onClose();
-        if (user.roles.student === 'none') onActivateBasicStudent();
-        else if (user.roles.student === 'basic') onStartVerification('student_institutional');
-        else onOpenRole('student');
+        if (user.roles.student === 'none') {
+          if (v.emailVerified) onActivateBasicStudent();
+          else onStartVerification('email_otp');
+        } else if (user.roles.student === 'basic') {
+          onStartVerification('student_institutional');
+        } else {
+          onOpenRole('student');
+        }
       },
     },
     {
       id: 'traveller' as RoleCategory,
       title: 'Travellers / Visitors',
-      status: user.roles.traveller === 'verified' ? 'Verified Visitor' : 'General Visitor',
+      status: user.roles.traveller === 'verified' ? 'Verified Visitor (Sim)' : 'General Visitor',
       unlocked: true,
-      reused: [v.emailVerified ? 'Email verified' : null, v.identityVerified ? 'Identity verified' : null].filter(Boolean) as string[],
+      reused: [
+        v.emailVerified ? 'Email check (sim)' : null,
+        v.identityVerified ? 'Identity check (sim)' : null,
+      ].filter(Boolean) as string[],
       needed:
         user.roles.traveller === 'verified'
-          ? 'Verified visitor review privileges active.'
-          : 'Optional simulated Aadhaar (IN) or Passport (Foreign) check for Verified Visitor badge.',
+          ? 'Verified visitor status active. Visit evidence required per review.'
+          : 'Optional simulated Aadhaar (IN) or Passport (Foreign) check for Verified Visitor status.',
       primaryActionLabel:
         user.roles.traveller === 'verified' ? 'Open Dashboard' : 'Verify Visitor Identity',
       onAction: () => {
@@ -83,17 +89,17 @@ export function RoleHubModal({
     {
       id: 'contributor' as RoleCategory,
       title: 'Destination Contributors',
-      status: user.roles.contributor ? 'Verified Contributor (Auto-Unlocked)' : 'Locked',
+      status: user.roles.contributor ? 'Verified Contributor (Sim)' : 'Locked',
       unlocked: user.roles.contributor,
       reused: [
-        v.emailVerified ? 'Email verified' : null,
-        v.phoneVerified ? 'Phone verified' : null,
-        v.identityVerified ? 'Identity verified' : null,
-        v.faceAuthVerified ? 'Face auth verified' : null,
+        v.emailVerified ? 'Email check' : null,
+        v.phoneVerified ? 'Phone check' : null,
+        v.identityVerified ? 'Identity check' : null,
+        v.faceAuthVerified ? 'Face auth (sim)' : null,
       ].filter(Boolean) as string[],
       needed: user.roles.contributor
-        ? 'You may submit destinations. All public listings undergo admin moderation.'
-        : 'Requires email, phone, identity & simulated Aadhaar Face Auth. Auto-unlocks role upon passing.',
+        ? 'Submissions always enter admin moderation before public listing.'
+        : 'Requires email, phone, identity & simulated face check before unlocking.',
       primaryActionLabel: user.roles.contributor ? 'Open Dashboard' : 'Complete Verification',
       onAction: () => {
         onClose();
@@ -106,27 +112,27 @@ export function RoleHubModal({
       title: 'Reviewers / Verifiers',
       status:
         user.roles.reviewer === 'verified'
-          ? 'Verified Reviewer'
+          ? 'Verified Reviewer (Sim)'
           : user.roles.reviewer === 'basic'
-            ? 'Basic Reviewer'
+            ? 'Basic Reviewer (Sim)'
             : 'Locked',
       unlocked: user.roles.reviewer !== 'none',
       reused: [
-        v.emailVerified ? 'Email verified' : null,
-        v.phoneVerified ? 'Phone verified' : null,
-        v.identityVerified ? 'Identity verified' : null,
+        v.emailVerified ? 'Email check' : null,
+        v.phoneVerified ? 'Phone check' : null,
+        v.identityVerified ? 'Identity check' : null,
       ].filter(Boolean) as string[],
       needed:
         user.roles.reviewer === 'verified'
-          ? 'Visit-evidenced review & verification rights active.'
+          ? 'Visit evidence & moderation still required per review.'
           : user.roles.reviewer === 'basic'
             ? 'Identity + visit evidence unlocks Verified Reviewer.'
-            : 'Verify phone OTP to unlock Basic Reviewer, or identity + visit evidence for Verified.',
+            : 'Verify phone OTP (simulated) to unlock Basic Reviewer.',
       primaryActionLabel:
         user.roles.reviewer === 'none'
           ? v.phoneVerified
             ? 'Activate Basic Reviewer'
-            : 'Verify Phone OTP'
+            : 'Verify Phone (Sim)'
           : user.roles.reviewer === 'basic'
             ? 'Upgrade to Verified'
             : 'Open Dashboard',
@@ -147,7 +153,7 @@ export function RoleHubModal({
       title: 'Admins / Moderators',
       status:
         user.roles.admin === 'super_admin'
-          ? 'Super Admin'
+          ? 'Super Admin (Prototype)'
           : user.roles.admin === 'govt_admin'
             ? 'Approved Govt Admin'
             : user.roles.admin === 'govt_pending'
@@ -195,7 +201,7 @@ export function RoleHubModal({
               Explore More Roles & Additional Access
             </h2>
             <p className="mt-1 text-sm text-[#57534E]">
-              Completed verifications are reused automatically across roles.
+              Completed simulated verifications are reused automatically across roles.
             </p>
           </div>
           <button
