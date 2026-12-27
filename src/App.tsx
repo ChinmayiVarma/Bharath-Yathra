@@ -92,6 +92,7 @@ const STORAGE_SESSION = 'bharath_yathra_session_user_id_v3';
 const STORAGE_SUBS = 'bharath_yathra_submissions_v3';
 const STORAGE_REVIEWS = 'bharath_yathra_reviews_v3';
 const STORAGE_GOVT = 'bharath_yathra_govt_requests_v3';
+const STORAGE_UI_STATE = 'bharath_yathra_ui_state_v1';
 
 // Legacy v2 keys used strictly for non-destructive one-time migration
 const LEGACY_PROGRESS_V2 = 'bharath_yathra_progress_v2';
@@ -240,6 +241,72 @@ function isProgressObject(val: unknown): val is ExplorerProgress {
 
 function isStringOrNull(val: unknown): val is string | null {
   return val === null || typeof val === 'string';
+}
+
+interface PersistedUiState {
+  screen: AppScreen;
+  activeRole: RoleCategory;
+}
+
+const DEFAULT_UI_STATE: PersistedUiState = {
+  screen: 'home',
+  activeRole: 'traveller',
+};
+
+function isValidAppScreen(value: unknown): value is AppScreen {
+  return (
+    value === 'home' ||
+    value === 'explore' ||
+    value === 'map' ||
+    value === 'safety' ||
+    value === 'learn' ||
+    value === 'dashboard'
+  );
+}
+
+function isValidRoleCategory(value: unknown): value is RoleCategory {
+  return (
+    value === 'student' ||
+    value === 'traveller' ||
+    value === 'contributor' ||
+    value === 'reviewer' ||
+    value === 'admin'
+  );
+}
+
+function isPersistedUiState(value: unknown): value is PersistedUiState {
+  return (
+    isRecord(value) &&
+    isValidAppScreen(value.screen) &&
+    isValidRoleCategory(value.activeRole)
+  );
+}
+
+function getDefaultDashboardRole(user: UserAccount): RoleCategory {
+  if (canAccessDashboardRole(user, 'admin')) return 'admin';
+  if (canAccessDashboardRole(user, 'contributor')) return 'contributor';
+  if (canAccessDashboardRole(user, 'reviewer')) return 'reviewer';
+  if (canAccessDashboardRole(user, 'student')) return 'student';
+  return 'traveller';
+}
+
+function resolveRestoredUiState(
+  stored: PersistedUiState,
+  user: UserAccount | null,
+): PersistedUiState {
+  if (!user) {
+    return {
+      screen: stored.screen === 'dashboard' ? 'home' : stored.screen,
+      activeRole: 'traveller',
+    };
+  }
+
+  return {
+    screen: stored.screen,
+    activeRole: canAccessDashboardRole(user, stored.activeRole)
+      ? stored.activeRole
+      : getDefaultDashboardRole(user),
+  };
 }
 
 function toStringArray(value: unknown): string[] {
@@ -427,6 +494,21 @@ function loadInitialPrototypeState() {
   const sessionRes = safeLoadJson<string | null>(STORAGE_SESSION, null, isStringOrNull);
   if (sessionRes.warning) warnings.push(sessionRes.warning);
 
+  const uiStateRes = safeLoadJson<PersistedUiState>(
+    STORAGE_UI_STATE,
+    DEFAULT_UI_STATE,
+    isPersistedUiState,
+  );
+  if (uiStateRes.warning) warnings.push(uiStateRes.warning);
+
+  const accounts = deduplicateById(accountsRes.value);
+  const initialUser: UserAccount | null = !sessionRes.value
+    ? null
+    : sessionRes.value === DEMO_SANDBOX_ADMIN.id
+      ? DEMO_SANDBOX_ADMIN
+      : accounts.find((a) => a.id === sessionRes.value) ?? null;
+  const restoredUiState = resolveRestoredUiState(uiStateRes.value, initialUser);
+
   const subsKey = hasStorageKey(STORAGE_SUBS)
     ? STORAGE_SUBS
     : hasStorageKey(LEGACY_SUBS_V2)
@@ -463,9 +545,11 @@ function loadInitialPrototypeState() {
       })),
     ),
     progressByUser: normalizedProgressMap,
-    accounts: deduplicateById(accountsRes.value),
+    accounts,
     credentials: credsRes.value,
     sessionUserId: sessionRes.value,
+    screen: restoredUiState.screen,
+    activeRole: restoredUiState.activeRole,
     submissions: deduplicateById(
       subsRes.value.map((s) => ({
         ...s,
@@ -504,8 +588,8 @@ function getTodayIso(): string {
 export function App() {
   const [initialState] = useState(() => loadInitialPrototypeState());
 
-  const [screen, setScreen] = useState<AppScreen>('home');
-  const [activeRole, setActiveRole] = useState<RoleCategory>('traveller');
+  const [screen, setScreen] = useState<AppScreen>(initialState.screen);
+  const [activeRole, setActiveRole] = useState<RoleCategory>(initialState.activeRole);
   const [storageWarnings, setStorageWarnings] = useState<string[]>(initialState.warnings);
   const [bannerNotice, setBannerNotice] = useState<{
     tone: 'info' | 'success' | 'error';
@@ -602,6 +686,9 @@ export function App() {
   useEffect(() => {
     saveKeyOrReport(STORAGE_GOVT, govtRequests);
   }, [govtRequests]);
+  useEffect(() => {
+    saveKeyOrReport(STORAGE_UI_STATE, { screen, activeRole });
+  }, [screen, activeRole]);
 
   // Clear stale session ID if non-sandbox account no longer exists
   useEffect(() => {
@@ -953,6 +1040,7 @@ export function App() {
       STORAGE_SUBS,
       STORAGE_REVIEWS,
       STORAGE_GOVT,
+      STORAGE_UI_STATE,
     ].forEach(safeRemoveKey);
 
     setDestinations(INITIAL_DESTINATIONS);
