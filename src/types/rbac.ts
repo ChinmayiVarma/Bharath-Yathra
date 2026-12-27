@@ -1,0 +1,139 @@
+import type { Category, Region } from '../types';
+
+export type RoleCategory = 'student' | 'traveller' | 'contributor' | 'reviewer' | 'admin';
+
+export type StudentTier = 'none' | 'basic' | 'verified';
+export type TravellerTier = 'general' | 'verified';
+export type ReviewerTier = 'none' | 'basic' | 'verified';
+export type AdminTier = 'none' | 'govt_pending' | 'govt_admin' | 'super_admin';
+
+export type SubmissionStatus =
+  | 'Pending Review'
+  | 'Approved'
+  | 'Rejected'
+  | 'Changes Requested';
+
+export type VerificationFlowKind =
+  | 'email_otp'
+  | 'phone_otp'
+  | 'student_institutional'
+  | 'identity_visitor'
+  | 'contributor_face_auth'
+  | 'reviewer_verified'
+  | 'govt_admin_request';
+
+export interface VerificationRecords {
+  // Never store raw Aadhaar numbers, passport images, or biometric templates in frontend state or storage.
+  emailVerified: boolean;
+  emailVerifiedAt?: string;
+  phoneVerified: boolean;
+  phoneVerifiedAt?: string;
+  studentInstitutionalVerified: boolean;
+  studentInstitution?: string;
+  studentRef?: string;
+  identityVerified: boolean;
+  identityMethod?: 'aadhaar_face_sim' | 'passport_sim';
+  identityRef?: string;
+  identityVerifiedAt?: string;
+  faceAuthVerified: boolean;
+  faceAuthRef?: string;
+  faceAuthVerifiedAt?: string;
+  visitEvidenceCount: number;
+}
+
+export interface UserRoles {
+  student: StudentTier;
+  traveller: TravellerTier;
+  contributor: boolean; // Auto-unlocked when email + phone + identity + face auth succeed
+  reviewer: ReviewerTier;
+  admin: AdminTier;
+}
+
+export interface UserAccount {
+  id: string;
+  name: string;
+  email: string;
+  age?: number;
+  phone?: string;
+  roles: UserRoles;
+  verifications: VerificationRecords;
+  createdAt: string;
+  isDemo?: boolean;
+  govtDepartment?: string;
+  govtJurisdiction?: string;
+}
+
+export interface DestinationSubmission {
+  id: string;
+  name: string;
+  state: string;
+  region: Region;
+  category: Category;
+  era: string;
+  description: string;
+  historicalContext: string;
+  lat: number;
+  lon: number;
+  bestSeason: string;
+  nearestTransit: string;
+  photoLabel: string;
+  photoCount: number;
+  references: string;
+  safetyNotes: string;
+  submittedById: string;
+  submittedByName: string;
+  submittedAt: string;
+  status: SubmissionStatus;
+  moderatorNote?: string;
+  moderatedBy?: string;
+  publishedDestinationId?: string;
+}
+
+export interface ReviewSubmission {
+  id: string;
+  destinationId: string;
+  destinationName: string;
+  authorId: string;
+  authorName: string;
+  tier: 'basic' | 'verified';
+  rating: number;
+  visitDate: string;
+  comment: string;
+  evidenceSummary?: string;
+  photoCount: number;
+  status: SubmissionStatus;
+  moderatorNote?: string;
+  createdAt: string;
+}
+
+export interface GovtAdminRequest {
+  id: string;
+  userId: string;
+  applicantName: string;
+  officialEmail: string;
+  department: string;
+  designation: string;
+  jurisdiction: string;
+  status: 'Pending Approval' | 'Approved' | 'Rejected' | 'Revoked';
+  requestedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+}
+
+export type AppScreen =
+  | 'home'
+  | 'explore'
+  | 'map'
+  | 'safety'
+  | 'learn'
+  | 'dashboard';
+
+export interface RoleCategoryMeta {
+  id: RoleCategory;
+  title: string;
+  shortLabel: string;
+  summary: string;
+  levels: string;
+  ctaLabel: string;
+  requirementHint: string;
+}
