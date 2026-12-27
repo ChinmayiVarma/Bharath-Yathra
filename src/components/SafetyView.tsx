@@ -1,11 +1,24 @@
 import { useMemo, useState } from 'react';
-import { Shield, AlertTriangle, CheckCircle2, Phone, Info } from 'lucide-react';
+import { Shield, AlertTriangle, CheckCircle2, Phone, Info, Lock } from 'lucide-react';
 import type { Destination, SafetyAlert } from '../types';
+import type { UserAccount } from '../types/rbac';
+import {
+  computeExpiryIso,
+  createEntityId,
+  formatDisplayTimestamp,
+  hasAuthorityImpersonation,
+  isAlertExpired,
+  isAlertPubliclyVisible,
+  isMeaningfulText,
+  nowIso,
+} from '../utils/permissions';
 
 interface SafetyViewProps {
+  currentUser: UserAccount | null;
   destinations: Destination[];
   alerts: SafetyAlert[];
   onAddAlert: (alert: SafetyAlert) => void;
+  onRequestSignIn: () => void;
   onRunSafetyCheck: (destinationId: string) => void;
   onOpenDestination: (id: string) => void;
 }
@@ -14,9 +27,11 @@ type TravelStyle = 'solo' | 'group' | 'family';
 type TimeOfDay = 'daylight' | 'dusk';
 
 export function SafetyView({
+  currentUser,
   destinations,
   alerts,
   onAddAlert,
+  onRequestSignIn,
   onRunSafetyCheck,
   onOpenDestination,
 }: SafetyViewProps) {
@@ -30,12 +45,13 @@ export function SafetyView({
     items: string[];
   } | null>(null);
 
-  // Alert reporting form state
+  // Alert reporting form state (authenticated users only; enters moderation queue)
   const [alertDestId, setAlertDestId] = useState(destinations[0]?.id ?? '');
   const [severity, setSeverity] = useState<SafetyAlert['severity']>('Advisory');
+  const [expiryDays, setExpiryDays] = useState<string>('30');
   const [alertTitle, setAlertTitle] = useState('');
   const [alertDetail, setAlertDetail] = useState('');
-  const [alertAuthor, setAlertAuthor] = useState('');
+  const [alertError, setAlertError] = useState('');
   const [alertSaved, setAlertSaved] = useState(false);
 
   const selectedDest = useMemo(
@@ -43,7 +59,26 @@ export function SafetyView({
     [destinations, selectedDestId],
   );
 
-  // Clear stale assessment whenever selection or travel condition changes
+  // Publicly visible alerts MUST be Approved AND not expired
+  const publicAlerts = useMemo(
+    () => alerts.filter((a) => isAlertPubliclyVisible(a)),
+    [alerts],
+  );
+
+  const expiredApprovedCount = useMemo(
+    () => alerts.filter((a) => a.status === 'Approved' && isAlertExpired(a)).length,
+    [alerts],
+  );
+
+  // Signed-in user's own pending/rejected submissions for transparent status feedback
+  const myPendingAlerts = useMemo(
+    () =>
+      currentUser
+        ? alerts.filter((a) => a.submittedById === currentUser.id && a.status !== 'Approved')
+        : [],
+    [alerts, currentUser],
+  );
+
   const handleSelectDest = (id: string) => {
     setSelectedDestId(id);
     setAssessmentResult(null);
@@ -95,26 +130,59 @@ export function SafetyView({
 
   const handleSubmitAlert = (e: React.FormEvent) => {
     e.preventDefault();
-    if (alertTitle.trim().length < 5 || alertDetail.trim().length < 15) return;
-    const target = destinations.find((d) => d.id === alertDestId);
-    if (!target) return;
+    setAlertError('');
+    setAlertSaved(false);
 
+    if (!currentUser) {
+      setAlertError('Sign in to submit a safety advisory for moderator review.');
+      return;
+    }
+    const titleCheck = isMeaningfulText(alertTitle, 8, 'Headline');
+    if (!titleCheck.valid) {
+      return setAlertError(titleCheck.error ?? 'Provide a clear headline (at least 8 characters).');
+    }
+    const detailCheck = isMeaningfulText(alertDetail, 15, 'Advisory details');
+    if (!detailCheck.valid) {
+      return setAlertError(detailCheck.error ?? 'Provide clear details (at least 15 characters).');
+    }
+    // Block impersonation claims using centralized permission helper
+    if (hasAuthorityImpersonation(`${alertTitle} ${alertDetail}`)) {
+      return setAlertError(
+        'Community reports cannot impersonate official police, district, government, or emergency authorities.',
+      );
+    }
+
+    const target = destinations.find((d) => d.id === alertDestId);
+    if (!target) return setAlertError('Select a valid destination.');
+
+    const parsedDays = Number.parseInt(expiryDays, 10);
+    const expiresAt =
+      Number.isFinite(parsedDays) && parsedDays > 0 ? computeExpiryIso(parsedDays) : undefined;
+
+    const isDemoOfficial = currentUser.roles.admin === 'super_admin' || currentUser.roles.admin === 'govt_admin';
     onAddAlert({
-      id: `al-${Date.now()}`,
+      id: createEntityId('al'),
       destinationId: target.id,
       destinationName: target.name,
+      state: target.state,
       severity,
       title: alertTitle.trim(),
       detail: alertDetail.trim(),
-      reportedBy: alertAuthor.trim() || 'Community Reporter (Unverified)',
-      reportedAt: 'Just now',
+      // Bound strictly to authenticated session identity — no free-text impersonation field
+      reportedBy: isDemoOfficial
+        ? `${currentUser.name} (Demo Moderator)`
+        : `${currentUser.name} (Community Member)`,
+      submittedById: currentUser.id,
+      sourceType: isDemoOfficial ? 'official_demo' : 'community',
+      status: 'Pending Review',
+      reportedAt: nowIso(),
+      expiresAt,
     });
 
     setAlertTitle('');
     setAlertDetail('');
-    setAlertAuthor('');
     setAlertSaved(true);
-    setTimeout(() => setAlertSaved(false), 3000);
+    setTimeout(() => setAlertSaved(false), 4500);
   };
 
   return (
@@ -309,7 +377,16 @@ export function SafetyView({
               {destinations.map((dest) => (
                 <tr
                   key={dest.id}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`Open safety dossier for ${dest.name}`}
                   onClick={() => onOpenDestination(dest.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenDestination(dest.id);
+                    }
+                  }}
                   className="cursor-pointer transition-colors hover:bg-[#F2EFE9]/70"
                 >
                   <td className="py-3.5 pr-4 font-medium text-[#1C1917]">{dest.name}</td>
@@ -337,112 +414,189 @@ export function SafetyView({
         </div>
       </div>
 
-      {/* Community Advisories */}
+      {/* Moderated Advisories */}
       <div className="mt-14 grid grid-cols-1 gap-10 lg:grid-cols-12">
         <div className="lg:col-span-7">
           <h2 className="font-serif text-2xl font-medium text-[#1C1917]">
-            Community & Sample Advisories
+            Approved Community & Sample Advisories
           </h2>
+          <p className="mt-1 text-xs text-[#57534E]">
+            Pending, rejected, and expired advisories never appear publicly. These are not official
+            government or police emergency broadcasts.
+            {expiredApprovedCount > 0
+              ? ` (${expiredApprovedCount} expired advisor${expiredApprovedCount === 1 ? 'y' : 'ies'} archived.)`
+              : ''}
+          </p>
           <div className="mt-5 divide-y divide-[#E6E0D5]">
-            {alerts.map((alert) => (
-              <article key={alert.id} className="py-5 first:pt-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
-                  <span className="inline-flex items-center gap-1 font-medium text-[#8A5A18]">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    {alert.severity}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenDestination(alert.destinationId)}
-                    className="hover:text-[#1E3A5F] hover:underline"
-                  >
-                    {alert.destinationName}
-                  </button>
-                  <span aria-hidden="true">·</span>
-                  <span>{alert.reportedAt}</span>
-                </div>
-                <h3 className="mt-1.5 font-serif text-lg font-medium text-[#1C1917]">
-                  {alert.title}
-                </h3>
-                <p className="mt-1 text-sm leading-relaxed text-[#57534E]">{alert.detail}</p>
-                <p className="mt-2 text-xs text-[#78716C]">Source: {alert.reportedBy}</p>
-              </article>
-            ))}
+            {publicAlerts.length === 0 ? (
+              <p className="py-6 text-sm text-[#57534E]">No active approved advisories currently listed.</p>
+            ) : (
+              publicAlerts.map((alert) => (
+                <article key={alert.id} className="py-5 first:pt-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
+                    <span className="inline-flex items-center gap-1 font-medium text-[#8A5A18]">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {alert.severity}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-[#1E3A5F]">
+                      {alert.sourceType === 'sample'
+                        ? 'Sample Demo Advisory'
+                        : alert.sourceType === 'official_demo'
+                          ? 'Moderator Notice (Demo — Not Official Govt)'
+                          : 'Community Report (Approved — Not Official Govt)'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenDestination(alert.destinationId)}
+                      className="hover:text-[#1E3A5F] hover:underline"
+                    >
+                      {alert.destinationName}
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatDisplayTimestamp(alert.reportedAt)}</span>
+                  </div>
+                  <h3 className="mt-1.5 font-serif text-lg font-medium text-[#1C1917]">
+                    {alert.title}
+                  </h3>
+                  <p className="mt-1 text-sm leading-relaxed text-[#57534E]">{alert.detail}</p>
+                  <p className="mt-2 text-xs text-[#78716C]">
+                    Source: {alert.reportedBy}
+                    {alert.expiresAt
+                      ? ` · Active until ${formatDisplayTimestamp(alert.expiresAt)}`
+                      : ''}
+                  </p>
+                </article>
+              ))
+            )}
           </div>
+
+          {myPendingAlerts.length > 0 && (
+            <div className="mt-8 rounded-lg border border-[#D6CEBE] bg-[#FAF8F4] p-4">
+              <h3 className="text-xs font-medium uppercase tracking-[0.12em] text-[#57534E]">
+                My Unverified / Pending / Rejected Submissions ({myPendingAlerts.length})
+              </h3>
+              <ul className="mt-2 space-y-2 text-xs text-[#57534E]">
+                {myPendingAlerts.map((a) => (
+                  <li key={a.id}>
+                    <strong className="text-[#1C1917]">{a.title}</strong> ({a.destinationName}) —{' '}
+                    <span className="font-mono text-[#8A5A18]">
+                      {a.status === 'Pending Review'
+                        ? 'Unverified — Pending Moderation'
+                        : a.status}
+                    </span>
+                    {a.moderatorNote ? ` · Note: ${a.moderatorNote}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
 
-        <form
-          onSubmit={handleSubmitAlert}
-          className="h-fit rounded-lg bg-[#F2EFE9] p-6 lg:col-span-5"
-        >
-          <h3 className="font-serif text-xl font-medium text-[#1C1917]">Report a Field Update</h3>
-          <p className="mt-1 text-xs text-[#57534E]">
-            Saved locally as an unverified community report until moderation is connected.
-          </p>
+        <div className="h-fit rounded-lg bg-[#F2EFE9] p-6 lg:col-span-5">
+          <h3 className="font-serif text-xl font-medium text-[#1C1917]">Submit a Field Advisory</h3>
+          {!currentUser ? (
+            <div className="mt-4 space-y-4">
+              <div className="flex items-start gap-2.5 text-xs leading-relaxed text-[#57534E]">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#8A5A18]" />
+                <p>
+                  Guests cannot submit or publish safety alerts. Sign in with an account to send a
+                  report into the moderator review queue.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onRequestSignIn}
+                className="w-full rounded-md bg-[#1E3A5F] px-4 py-2 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
+              >
+                Sign In to Report an Advisory
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmitAlert} className="mt-2 space-y-3">
+              <p className="text-xs text-[#57534E]">
+                Submitting as <strong>{currentUser.name}</strong>. Reports enter{' '}
+                <strong>Pending Review</strong> and are hidden from the public until approved by an
+                authorized moderator for that state.
+              </p>
 
-          <div className="mt-4 space-y-3">
-            <select
-              value={alertDestId}
-              onChange={(e) => setAlertDestId(e.target.value)}
-              className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
-            >
-              {destinations.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
+              {alertError && (
+                <p role="alert" className="rounded-md bg-[#8C2D2D]/10 px-3 py-2 text-xs text-[#8C2D2D]">
+                  {alertError}
+                </p>
+              )}
 
-            <select
-              value={severity}
-              onChange={(e) => setSeverity(e.target.value as SafetyAlert['severity'])}
-              className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
-            >
-              <option value="Advisory">General Advisory</option>
-              <option value="Seasonal">Seasonal Condition</option>
-              <option value="Weather">Weather Notice</option>
-            </select>
+              <select
+                aria-label="Destination for advisory"
+                value={alertDestId}
+                onChange={(e) => setAlertDestId(e.target.value)}
+                className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
+              >
+                {destinations.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.state})
+                  </option>
+                ))}
+              </select>
 
-            <input
-              type="text"
-              required
-              minLength={5}
-              value={alertTitle}
-              onChange={(e) => setAlertTitle(e.target.value)}
-              placeholder="Short headline (5+ chars)"
-              className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
-            />
-            <textarea
-              rows={3}
-              required
-              minLength={15}
-              value={alertDetail}
-              onChange={(e) => setAlertDetail(e.target.value)}
-              placeholder="Practical guidance and timing (15+ chars)..."
-              className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
-            />
-            <input
-              type="text"
-              value={alertAuthor}
-              onChange={(e) => setAlertAuthor(e.target.value)}
-              placeholder="Your name (optional)"
-              className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
-            />
-          </div>
+              <select
+                aria-label="Advisory type"
+                value={severity}
+                onChange={(e) => setSeverity(e.target.value as SafetyAlert['severity'])}
+                className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
+              >
+                <option value="Advisory">General Advisory</option>
+                <option value="Seasonal">Seasonal Condition</option>
+                <option value="Weather">Weather Notice</option>
+              </select>
 
-          <button
-            type="submit"
-            className="mt-4 w-full rounded-md bg-[#1C1917] px-4 py-2 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#292524]"
-          >
-            Save Advisory Report
-          </button>
-          {alertSaved && (
-            <p className="mt-2 text-xs font-medium text-[#1B4D3E]">
-              Report saved locally as unverified advisory.
-            </p>
+              <select
+                aria-label="Advisory expiry duration"
+                value={expiryDays}
+                onChange={(e) => setExpiryDays(e.target.value)}
+                className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
+              >
+                <option value="7">Expires in 7 days</option>
+                <option value="14">Expires in 14 days</option>
+                <option value="30">Expires in 30 days</option>
+                <option value="90">Expires in 90 days</option>
+                <option value="0">No expiry date</option>
+              </select>
+
+              <input
+                type="text"
+                required
+                value={alertTitle}
+                onChange={(e) => setAlertTitle(e.target.value)}
+                placeholder="Short headline (8+ chars)"
+                aria-label="Advisory headline"
+                className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
+              />
+              <textarea
+                rows={3}
+                required
+                value={alertDetail}
+                onChange={(e) => setAlertDetail(e.target.value)}
+                placeholder="Observed condition and practical guidance (15+ chars)..."
+                aria-label="Advisory details"
+                className="w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
+              />
+
+              <button
+                type="submit"
+                className="w-full rounded-md bg-[#1C1917] px-4 py-2 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#292524]"
+              >
+                Submit for Moderation (Unpublished)
+              </button>
+              {alertSaved && (
+                <p role="status" className="text-xs font-medium text-[#1B4D3E]">
+                  Advisory queued as Pending Review. It will not appear publicly until approved.
+                </p>
+              )}
+            </form>
           )}
-        </form>
+        </div>
       </div>
     </section>
   );

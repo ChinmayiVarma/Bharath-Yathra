@@ -3,7 +3,36 @@ import type {
   GovtAdminRequest,
   ReviewSubmission,
   RoleCategoryMeta,
+  UserAccount,
 } from '../types/rbac';
+
+/**
+ * Fixed, clearly labelled demo-only Super Admin sandbox identity.
+ * Used exclusively to demonstrate moderation workflows in this frontend prototype.
+ * It is NOT real authentication and confers zero backend privilege.
+ */
+export const DEMO_SANDBOX_ADMIN: UserAccount = {
+  id: 'demo-sandbox-super-admin',
+  name: 'Demo Moderator (Sandbox Only)',
+  email: 'demo-sandbox@local.invalid',
+  roles: {
+    student: 'none',
+    traveller: 'general',
+    contributor: false,
+    reviewer: 'none',
+    admin: 'super_admin',
+  },
+  verifications: {
+    emailVerified: false,
+    phoneVerified: false,
+    studentInstitutionalVerified: false,
+    identityVerified: false,
+    faceAuthVerified: false,
+    visitEvidenceCount: 0,
+  },
+  createdAt: 'Local Sandbox',
+  isDemo: true,
+};
 
 export const ROLE_CATEGORIES: RoleCategoryMeta[] = [
   {
@@ -52,9 +81,9 @@ export const ROLE_CATEGORIES: RoleCategoryMeta[] = [
     shortLabel: 'Admin',
     summary:
       'Protected workspace for the project owner and Super Admin-approved government tourism officers managing moderation and role requests.',
-    levels: 'Super Admin · Approved Govt Admin',
+    levels: 'Demo Moderator Sandbox · Approved Govt Admin',
     ctaLabel: 'Protected Access',
-    requirementHint: 'Requires passphrase setup or Super Admin approval',
+    requirementHint: 'Demo sandbox only · Real admin requires trusted backend',
   },
 ];
 
@@ -179,7 +208,7 @@ export const INITIAL_REVIEWS: ReviewSubmission[] = [
 export const INITIAL_GOVT_REQUESTS: GovtAdminRequest[] = [
   {
     id: 'gov-req-sample-1',
-    userId: 'sample-gov-1',
+    userId: null,
     applicantName: 'Sample Tourism Officer Request',
     officialEmail: 'officer.example@tourism.gov.in',
     department: 'State Heritage Cell (Demo Request)',

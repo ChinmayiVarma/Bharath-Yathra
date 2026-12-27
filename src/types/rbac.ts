@@ -122,11 +122,12 @@ export interface ReviewSubmission {
   status: SubmissionStatus;
   moderatorNote?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface GovtAdminRequest {
   id: string;
-  userId: string;
+  userId: string | null; // Bound to stable account ID only; never auto-grant by email alone
   applicantName: string;
   officialEmail: string;
   department: string;

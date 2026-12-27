@@ -89,14 +89,23 @@ export function DestinationMedia({
   }
 
   return (
-    <div className={`overflow-hidden bg-[#ECE7DD] ${aspectClass} ${className}`}>
+    <div className={`relative overflow-hidden bg-[#ECE7DD] ${aspectClass} ${className}`}>
       <img
         src={destination.image}
-        alt={destination.name}
+        alt={
+          destination.isGeneratedIllustration
+            ? `AI-generated illustration inspired by ${destination.name} (not an actual photograph)`
+            : destination.name
+        }
         referrerPolicy="no-referrer"
         onError={() => setImageError(true)}
         className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
       />
+      {destination.isGeneratedIllustration && (
+        <span className="pointer-events-none absolute left-2 top-2 rounded bg-[#1C1917]/75 px-2 py-0.5 text-[10px] font-medium tracking-wide text-[#FAF8F4] backdrop-blur-[2px]">
+          AI illustration
+        </span>
+      )}
     </div>
   );
 }

@@ -1,12 +1,119 @@
 import type { Destination } from '../types';
-import type { RoleCategory, UserAccount } from '../types/rbac';
+import type { RoleCategory, SubmissionStatus, UserAccount } from '../types/rbac';
 
 /**
- * Frontend UI permission helpers.
+ * Frontend UI & handler permission helpers.
  *
- * IMPORTANT: Client-side checks improve UX only and are NOT a substitute
- * for real backend authentication and server-enforced RBAC authorization.
+ * IMPORTANT: Client-side checks improve prototype correctness and UX only.
+ * They are NOT a substitute for real backend authentication and server-enforced RBAC.
  */
+
+export function createEntityId(prefix: string): string {
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+    return `${prefix}-${globalThis.crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function computeExpiryIso(daysFromNow: number): string {
+  return new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000).toISOString();
+}
+
+export function formatDisplayTimestamp(value: string | undefined): string {
+  if (!value) return 'Unknown date';
+  const parsed = Date.parse(value);
+  // Only reformat strict ISO-like strings; preserve human-readable legacy/demo labels
+  if (Number.isFinite(parsed) && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    return new Date(parsed).toLocaleString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  return value;
+}
+
+export const ALLOWED_SUBMISSION_TRANSITIONS: Record<SubmissionStatus, readonly SubmissionStatus[]> = {
+  'Pending Review': ['Approved', 'Changes Requested', 'Rejected'],
+  'Changes Requested': ['Rejected'], // Returns to Pending Review only via contributor resubmit
+  Approved: ['Changes Requested', 'Rejected'], // Supports immediate unpublishing of approved items
+  Rejected: [], // Terminal decision; prevents accidental re-approval without a new submission
+};
+
+export function canTransitionSubmissionStatus(
+  from: SubmissionStatus,
+  to: SubmissionStatus,
+): { allowed: boolean; error?: string } {
+  if (from === to) {
+    return {
+      allowed: false,
+      error: `Duplicate moderation action ignored: submission is already "${from}".`,
+    };
+  }
+  const allowedTargets = ALLOWED_SUBMISSION_TRANSITIONS[from] ?? [];
+  if (!allowedTargets.includes(to)) {
+    return {
+      allowed: false,
+      error: `Invalid status transition from "${from}" to "${to}".`,
+    };
+  }
+  return { allowed: true };
+}
+
+export const INDIAN_STATES_AND_UTS: readonly string[] = [
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chhattisgarh',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Punjab',
+  'Rajasthan',
+  'Sikkim',
+  'Tamil Nadu',
+  'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal',
+  'Andaman and Nicobar Islands',
+  'Chandigarh',
+  'Dadra and Nagar Haveli and Daman and Diu',
+  'Delhi',
+  'Jammu and Kashmir',
+  'Ladakh',
+  'Lakshadweep',
+  'Puducherry',
+];
+
+const STATE_LOOKUP = new Map<string, string>(
+  INDIAN_STATES_AND_UTS.map((name) => [name.toLowerCase(), name]),
+);
+
+export function normalizeIndianState(input: string): string | null {
+  const cleaned = input.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (cleaned.length < 3) return null;
+  return STATE_LOOKUP.get(cleaned) ?? null;
+}
 
 export function isAuthorizedAdmin(user: UserAccount | null): boolean {
   if (!user) return false;
@@ -15,6 +122,45 @@ export function isAuthorizedAdmin(user: UserAccount | null): boolean {
 
 export function isSuperAdmin(user: UserAccount | null): boolean {
   return Boolean(user && user.roles.admin === 'super_admin');
+}
+
+export function canSubmitDestination(user: UserAccount | null): boolean {
+  if (!user) return false;
+  return (
+    user.roles.contributor === true &&
+    user.verifications.emailVerified &&
+    user.verifications.phoneVerified &&
+    user.verifications.identityVerified &&
+    user.verifications.faceAuthVerified
+  );
+}
+
+export function canSubmitAlert(user: UserAccount | null): boolean {
+  return Boolean(user && user.id);
+}
+
+const AUTHORITY_IMPERSONATION_PATTERN =
+  /(official police\s*(notice|alert|order)|district\s*(collector|magistrate)\s*(order|notice|directive)|govt\.?\s*order|government\s*(order|directive|alert)|ministry\s*(directive|order|notice)|emergency\s*authority\s*order|ndma\s*order|police\s*department\s*directive|official\s*government\s*advisory)/i;
+
+export function hasAuthorityImpersonation(text: string): boolean {
+  return AUTHORITY_IMPERSONATION_PATTERN.test(text);
+}
+
+export function isAlertExpired(
+  alert: { expiresAt?: string },
+  nowMs: number = Date.now(),
+): boolean {
+  if (!alert.expiresAt) return false;
+  const expiryMs = Date.parse(alert.expiresAt);
+  if (!Number.isFinite(expiryMs)) return false;
+  return expiryMs <= nowMs;
+}
+
+export function isAlertPubliclyVisible(
+  alert: { status: string; expiresAt?: string },
+  nowMs: number = Date.now(),
+): boolean {
+  return alert.status === 'Approved' && !isAlertExpired(alert, nowMs);
 }
 
 export function canAccessDashboardRole(user: UserAccount | null, role: RoleCategory): boolean {
@@ -39,6 +185,10 @@ export function canManageGovtAdmins(user: UserAccount | null): boolean {
   return isSuperAdmin(user);
 }
 
+/**
+ * Exact canonical state jurisdiction check.
+ * Rejects single-character strings, partial substrings, and non-canonical states.
+ */
 export function canModerateDestination(
   user: UserAccount | null,
   destinationState: string,
@@ -46,11 +196,45 @@ export function canModerateDestination(
   if (!user) return false;
   if (user.roles.admin === 'super_admin') return true;
   if (user.roles.admin === 'govt_admin') {
-    const scope = (user.govtJurisdiction ?? '').trim().toLowerCase();
-    if (!scope) return false;
-    return destinationState.trim().toLowerCase().includes(scope) || scope.includes(destinationState.trim().toLowerCase());
+    const userState = normalizeIndianState(user.govtJurisdiction ?? '');
+    const targetState = normalizeIndianState(destinationState);
+    if (!userState || !targetState) return false;
+    return userState === targetState;
   }
   return false;
+}
+
+export function canModerateAlert(
+  user: UserAccount | null,
+  alertState: string,
+): boolean {
+  return canModerateDestination(user, alertState);
+}
+
+export function canEditOwnSubmission(
+  user: UserAccount | null,
+  submissionOwnerId: string,
+): boolean {
+  return Boolean(user && user.id === submissionOwnerId);
+}
+
+export function canEditSubmission(
+  user: UserAccount | null,
+  submission: { submittedById: string; status: SubmissionStatus },
+): boolean {
+  return (
+    canSubmitDestination(user) &&
+    canEditOwnSubmission(user, submission.submittedById) &&
+    submission.status === 'Changes Requested'
+  );
+}
+
+export function canModerateOwnSubmission(
+  moderator: UserAccount | null,
+  submissionOwnerId: string,
+): boolean {
+  if (!moderator) return false;
+  return moderator.id !== submissionOwnerId;
 }
 
 export function canSubmitVerifiedReview(user: UserAccount | null): boolean {
@@ -98,7 +282,7 @@ export function hasDuplicateDestination(
   name: string,
   state: string,
   destinations: Destination[],
-  pendingNames: Array<{ name: string; state: string; id?: string }>,
+  pendingNames: Array<{ name: string; state: string; id?: string; status?: string }>,
   excludeSubmissionId?: string,
 ): boolean {
   const key = normalizePlaceKey(name, state);
@@ -106,6 +290,70 @@ export function hasDuplicateDestination(
     return true;
   }
   return pendingNames.some(
-    (s) => s.id !== excludeSubmissionId && normalizePlaceKey(s.name, s.state) === key,
+    (s) =>
+      s.id !== excludeSubmissionId &&
+      s.status !== 'Rejected' &&
+      normalizePlaceKey(s.name, s.state) === key,
   );
+}
+
+/**
+ * Rejects trivial repeated characters (e.g., "aaaaaaaaaa"), pure digits/symbols,
+ * or low-entropy placeholder strings for visit evidence and review text.
+ */
+export function isMeaningfulEvidence(input: string): { valid: boolean; error?: string } {
+  const text = input.trim();
+  if (text.length < 12) {
+    return {
+      valid: false,
+      error: 'Describe your visit evidence clearly (at least 12 characters, e.g., ticket ref and date/entry point).',
+    };
+  }
+  if (/(.)\1{4,}/.test(text.toLowerCase())) {
+    return {
+      valid: false,
+      error: 'Visit evidence cannot consist of repeated characters.',
+    };
+  }
+  const letters = text.match(/[a-zA-Z]/g) ?? [];
+  if (letters.length < 6) {
+    return {
+      valid: false,
+      error: 'Include descriptive words in your visit evidence, not only numbers or symbols.',
+    };
+  }
+  const words = text
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+  const uniqueWords = new Set(words);
+  if (uniqueWords.size < 2) {
+    return {
+      valid: false,
+      error: 'Provide at least two distinct descriptive words for visit evidence.',
+    };
+  }
+  const uniqueChars = new Set(text.toLowerCase().replace(/\s+/g, ''));
+  if (uniqueChars.size < 5) {
+    return {
+      valid: false,
+      error: 'Visit evidence text appears too repetitive. Provide specific details.',
+    };
+  }
+  return { valid: true };
+}
+
+export function isMeaningfulText(input: string, minLength: number, label: string): { valid: boolean; error?: string } {
+  const text = input.trim();
+  if (text.length < minLength) {
+    return { valid: false, error: `${label} must be at least ${minLength} characters.` };
+  }
+  if (/(.)\1{5,}/.test(text.toLowerCase())) {
+    return { valid: false, error: `${label} cannot contain long runs of repeated characters.` };
+  }
+  const uniqueWords = new Set(text.toLowerCase().split(/\s+/).filter((w) => w.length >= 2));
+  if (uniqueWords.size < 3) {
+    return { valid: false, error: `${label} needs at least three distinct words.` };
+  }
+  return { valid: true };
 }

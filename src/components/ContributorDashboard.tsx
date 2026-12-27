@@ -2,7 +2,18 @@ import { useState } from 'react';
 import { CheckCircle2, Clock, AlertCircle, MapPinPlus, Info, Eye, Pencil } from 'lucide-react';
 import type { Category, Destination, Region } from '../types';
 import type { DestinationSubmission, UserAccount, VerificationFlowKind } from '../types/rbac';
-import { hasDuplicateDestination, validateIndianCoordinates } from '../utils/permissions';
+import {
+  canEditSubmission,
+  canSubmitDestination,
+  createEntityId,
+  formatDisplayTimestamp,
+  hasDuplicateDestination,
+  INDIAN_STATES_AND_UTS,
+  isMeaningfulText,
+  normalizeIndianState,
+  nowIso,
+  validateIndianCoordinates,
+} from '../utils/permissions';
 
 interface ContributorDashboardProps {
   user: UserAccount;
@@ -51,7 +62,8 @@ export function ContributorDashboard({
   const [error, setError] = useState('');
   const [submittedSuccess, setSubmittedSuccess] = useState('');
 
-  const isVerifiedContributor = user.roles.contributor;
+  const isVerifiedContributor = canSubmitDestination(user);
+  const mySubmissions = submissions.filter((s) => s.submittedById === user.id);
 
   const resetForm = () => {
     setEditingId(null);
@@ -73,6 +85,14 @@ export function ContributorDashboard({
   };
 
   const loadForEdit = (sub: DestinationSubmission) => {
+    if (!canEditSubmission(user, sub)) {
+      setError(
+        sub.submittedById !== user.id
+          ? 'You can only edit your own submissions.'
+          : 'Only submissions marked "Changes Requested" can be edited and resubmitted.',
+      );
+      return;
+    }
     setEditingId(sub.id);
     setPreviewMode(false);
     setName(sub.name);
@@ -97,12 +117,21 @@ export function ContributorDashboard({
   };
 
   const validateForm = (): { ok: boolean; parsedLat?: number; parsedLon?: number } => {
+    if (!isVerifiedContributor) {
+      setError('Complete all contributor verification requirements before submitting.');
+      return { ok: false };
+    }
     if (name.trim().length < 3) {
       setError('Enter a valid destination name (at least 3 characters).');
       return { ok: false };
     }
-    if (state.trim().length < 2 || district.trim().length < 2) {
-      setError('Both State/UT and District are required.');
+    const canonicalState = normalizeIndianState(state);
+    if (!canonicalState) {
+      setError('Select a valid Indian State or Union Territory.');
+      return { ok: false };
+    }
+    if (district.trim().length < 2) {
+      setError('District is required.');
       return { ok: false };
     }
     const coordCheck = validateIndianCoordinates(lat, lon);
@@ -110,8 +139,9 @@ export function ContributorDashboard({
       setError(coordCheck.error ?? 'Enter valid GPS coordinates within India.');
       return { ok: false };
     }
-    if (description.trim().length < 30) {
-      setError('Provide a meaningful description (at least 30 characters).');
+    const descCheck = isMeaningfulText(description, 30, 'Description');
+    if (!descCheck.valid) {
+      setError(descCheck.error ?? 'Provide a meaningful description (at least 30 characters).');
       return { ok: false };
     }
     if (photoLabel.trim().length < 5) {
@@ -125,13 +155,13 @@ export function ContributorDashboard({
     if (
       hasDuplicateDestination(
         name,
-        state,
+        canonicalState,
         destinations,
         submissions,
         editingId ?? undefined,
       )
     ) {
-      setError('A destination with this name and state already exists in the catalog or moderation queue.');
+      setError('A destination with this name and state already exists in the catalog or active queue.');
       return { ok: false };
     }
     setError('');
@@ -148,57 +178,59 @@ export function ContributorDashboard({
   const handleConfirmSubmit = () => {
     const check = validateForm();
     if (!check.ok || check.parsedLat === undefined || check.parsedLon === undefined) return;
-    const nowLabel = new Date().toLocaleDateString('en-IN', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
+    const timestampIso = nowIso();
 
     if (editingId) {
-      const existing = submissions.find((s) => s.id === editingId);
-      if (existing) {
-        onUpdateSubmission({
-          ...existing,
-          name: name.trim(),
-          state: state.trim(),
-          district: district.trim(),
-          region,
-          category,
-          era: era.trim() || 'Not specified',
-          description: description.trim(),
-          historicalContext: historicalContext.trim() || 'Not provided',
-          lat: check.parsedLat,
-          lon: check.parsedLon,
-          bestSeason: bestSeason.trim() || 'Not verified',
-          nearestTransit: nearestTransit.trim() || 'Information unavailable',
-          photoLabel: photoLabel.trim(),
-          photoCount: Math.max(1, Number.parseInt(photoCount, 10) || 1),
-          references: references.trim(),
-          safetyNotes: safetyNotes.trim() || 'Safety not yet verified locally.',
-          status: 'Pending Review',
-          submittedAt: nowLabel,
-          mediaAuthenticated: false,
-          history: [
-            ...existing.history,
-            {
-              id: `h-${Date.now()}`,
-              status: 'Pending Review',
-              note: 'Edited and resubmitted by contributor after moderator feedback.',
-              actor: user.name,
-              timestamp: nowLabel,
-            },
-          ],
-        });
-        resetForm();
-        setSubmittedSuccess('Submission updated and returned to Pending Review.');
+      const existing = mySubmissions.find((s) => s.id === editingId);
+      if (!existing || !canEditSubmission(user, existing)) {
+        setError(
+          !existing || existing.submittedById !== user.id
+            ? 'You can only edit and resubmit your own submissions.'
+            : 'Only submissions marked "Changes Requested" can be edited and resubmitted.',
+        );
         return;
       }
+      onUpdateSubmission({
+        ...existing,
+        name: name.trim(),
+        state: normalizeIndianState(state) ?? state.trim(),
+        district: district.trim(),
+        region,
+        category,
+        era: era.trim() || 'Not specified',
+        description: description.trim(),
+        historicalContext: historicalContext.trim() || 'Not provided',
+        lat: check.parsedLat,
+        lon: check.parsedLon,
+        bestSeason: bestSeason.trim() || 'Not verified',
+        nearestTransit: nearestTransit.trim() || 'Information unavailable',
+        photoLabel: photoLabel.trim(),
+        photoCount: Math.max(1, Number.parseInt(photoCount, 10) || 1),
+        references: references.trim(),
+        safetyNotes: safetyNotes.trim() || 'Safety not yet verified locally.',
+        status: 'Pending Review',
+        submittedAt: timestampIso,
+        mediaAuthenticated: false,
+        history: [
+          ...existing.history,
+          {
+            id: createEntityId('hist'),
+            status: 'Pending Review',
+            note: 'Edited and resubmitted by contributor after moderator feedback.',
+            actor: user.name,
+            timestamp: timestampIso,
+          },
+        ],
+      });
+      resetForm();
+      setSubmittedSuccess('Submission updated and returned to Pending Review.');
+      return;
     }
 
     const newSub: DestinationSubmission = {
-      id: `sub-${Date.now()}`,
+      id: createEntityId('sub'),
       name: name.trim(),
-      state: state.trim(),
+      state: normalizeIndianState(state) ?? state.trim(),
       district: district.trim(),
       region,
       category,
@@ -215,16 +247,16 @@ export function ContributorDashboard({
       safetyNotes: safetyNotes.trim() || 'Safety not yet verified locally.',
       submittedById: user.id,
       submittedByName: user.name,
-      submittedAt: nowLabel,
+      submittedAt: timestampIso,
       status: 'Pending Review',
       mediaAuthenticated: false,
       history: [
         {
-          id: `h-${Date.now()}`,
+          id: createEntityId('hist'),
           status: 'Pending Review',
           note: 'New destination submitted for admin moderation.',
           actor: user.name,
-          timestamp: nowLabel,
+          timestamp: timestampIso,
         },
       ],
     };
@@ -403,14 +435,19 @@ export function ContributorDashboard({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <label className="block text-sm">
                   <span className="font-medium text-[#1C1917]">State / UT *</span>
-                  <input
-                    type="text"
+                  <select
                     required
                     value={state}
                     onChange={(e) => setState(e.target.value)}
-                    placeholder="e.g., Andhra Pradesh"
                     className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm"
-                  />
+                  >
+                    <option value="">Select State / UT...</option>
+                    {INDIAN_STATES_AND_UTS.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="block text-sm">
                   <span className="font-medium text-[#1C1917]">District *</span>
@@ -595,17 +632,23 @@ export function ContributorDashboard({
           )}
         </div>
 
-        {/* Submission Pipeline & History */}
+        {/* Submission Pipeline & History (OWN submissions only) */}
         <div className="lg:col-span-5">
           <h2 className="font-serif text-xl font-medium text-[#1C1917]">
-            Submission Pipeline ({submissions.length})
+            My Submissions ({mySubmissions.length})
           </h2>
           <p className="mt-1 text-xs text-[#57534E]">
-            Review status and full moderation history. Entries requesting changes can be edited and resubmitted.
+            Private to your account ({user.name}). Entries requesting changes can be edited and resubmitted.
           </p>
 
           <div className="mt-4 divide-y divide-[#E6E0D5] border-y border-[#E6E0D5]">
-            {submissions.map((sub) => {
+            {mySubmissions.length === 0 && (
+              <p className="py-6 text-xs text-[#57534E]">
+                You have not submitted any destinations yet. Your own submissions will appear here
+                separately from other contributors.
+              </p>
+            )}
+            {mySubmissions.map((sub) => {
               const statusColor =
                 sub.status === 'Approved'
                   ? 'text-[#1B4D3E]'
@@ -625,7 +668,9 @@ export function ContributorDashboard({
                       )}
                       {sub.status}
                     </span>
-                    <span className="font-mono text-[#78716C] tabular-nums">{sub.submittedAt}</span>
+                    <span className="font-mono text-[#78716C] tabular-nums">
+                      {formatDisplayTimestamp(sub.submittedAt)}
+                    </span>
                   </div>
                   <h3 className="mt-1 font-serif text-lg font-medium text-[#1C1917]">{sub.name}</h3>
                   <p className="text-xs text-[#57534E]">
@@ -660,7 +705,9 @@ export function ContributorDashboard({
                         {sub.history.map((h) => (
                           <li key={h.id}>
                             <span className="font-medium text-[#1C1917]">{h.status}</span> — {h.note}{' '}
-                            <span className="text-[#78716C]">({h.actor}, {h.timestamp})</span>
+                            <span className="text-[#78716C]">
+                              ({h.actor}, {formatDisplayTimestamp(h.timestamp)})
+                            </span>
                           </li>
                         ))}
                       </ul>

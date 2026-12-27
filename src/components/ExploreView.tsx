@@ -117,13 +117,17 @@ export function ExploreView({
             <div className="relative h-full min-h-[280px] overflow-hidden rounded-lg bg-[#ECE7DD]">
               <img
                 src={HERO_IMAGE}
-                alt="Gandikota sandstone gorge winding along the Pennar River in Andhra Pradesh"
+                alt="AI-generated illustration inspired by Gandikota sandstone gorge along the Pennar River (not an actual photograph)"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
+              <span className="pointer-events-none absolute left-3 top-3 rounded bg-[#1C1917]/75 px-2 py-0.5 text-[10px] font-medium tracking-wide text-[#FAF8F4]">
+                AI illustration
+              </span>
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-5">
                 <p className="font-serif text-sm italic text-[#FAF8F4]">
-                  Sample entry: Gandikota Gorge & Fort, YSR Kadapa, Andhra Pradesh
+                  AI-generated illustration inspired by Gandikota Gorge &amp; Fort, Andhra Pradesh
+                  (not an actual photograph)
                 </p>
               </div>
             </div>
@@ -164,6 +168,7 @@ export function ExploreView({
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
             <input
               type="search"
+              aria-label="Search destinations by name, district, or state"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder="Search place, district, state..."
@@ -239,8 +244,17 @@ export function ExploreView({
           <div className="mt-10 space-y-14">
             {leadDestination && (
               <article
+                role="button"
+                tabIndex={0}
+                aria-label={`Open dossier for ${leadDestination.name}, ${leadDestination.state}`}
                 className="group grid cursor-pointer grid-cols-1 items-center gap-8 border-b border-[#E6E0D5] pb-12 lg:grid-cols-12"
                 onClick={() => onSelectDestination(leadDestination.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectDestination(leadDestination.id);
+                  }
+                }}
               >
                 <div className="lg:col-span-7">
                   <DestinationMedia
@@ -299,7 +313,16 @@ export function ExploreView({
                   return (
                     <article
                       key={dest.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Open dossier for ${dest.name}, ${dest.state}`}
                       onClick={() => onSelectDestination(dest.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectDestination(dest.id);
+                        }
+                      }}
                       className="group flex cursor-pointer flex-col"
                     >
                       <DestinationMedia destination={dest} className="rounded-lg" />
@@ -345,7 +368,16 @@ export function ExploreView({
                   {archiveDestinations.map((dest) => (
                     <article
                       key={dest.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Open dossier for ${dest.name}, ${dest.state}`}
                       onClick={() => onSelectDestination(dest.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectDestination(dest.id);
+                        }
+                      }}
                       className="group flex cursor-pointer flex-col border-b border-[#E6E0D5] pb-6"
                     >
                       <DestinationMedia destination={dest} className="rounded-md" />

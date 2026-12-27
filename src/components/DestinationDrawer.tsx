@@ -12,11 +12,14 @@ import {
   ThumbsUp,
 } from 'lucide-react';
 import type { Destination } from '../types';
+import type { ReviewSubmission } from '../types/rbac';
 import { DestinationMedia } from './DestinationMedia';
+import { isMeaningfulText } from '../utils/permissions';
 import { useModalBehavior } from '../hooks/useModalBehavior';
 
 interface DestinationDrawerProps {
   destination: Destination | null;
+  reviews: ReviewSubmission[];
   onClose: () => void;
   isBookmarked: boolean;
   onToggleBookmark: (id: string) => void;
@@ -28,6 +31,7 @@ interface DestinationDrawerProps {
 
 export function DestinationDrawer({
   destination,
+  reviews,
   onClose,
   isBookmarked,
   onToggleBookmark,
@@ -40,13 +44,29 @@ export function DestinationDrawer({
 
   const [author, setAuthor] = useState('');
   const [noteText, setNoteText] = useState('');
+  const [noteError, setNoteError] = useState('');
   const [noteSubmitted, setNoteSubmitted] = useState(false);
 
   if (!destination) return null;
 
+  const approvedReviews = reviews.filter(
+    (r) => r.destinationId === destination.id && r.status === 'Approved',
+  );
+  const averageRating =
+    approvedReviews.length > 0
+      ? (
+          approvedReviews.reduce((sum, r) => sum + r.rating, 0) / approvedReviews.length
+        ).toFixed(1)
+      : null;
+
   const handleSubmitNote = (e: React.FormEvent) => {
     e.preventDefault();
-    if (noteText.trim().length < 10) return;
+    setNoteError('');
+    const check = isMeaningfulText(noteText, 10, 'Field note');
+    if (!check.valid) {
+      setNoteError(check.error ?? 'Write a helpful field note (at least 10 characters).');
+      return;
+    }
     onAddFieldNote(destination.id, author.trim() || 'Fellow Traveller', noteText.trim());
     setAuthor('');
     setNoteText('');
@@ -279,6 +299,46 @@ export function DestinationDrawer({
           </section>
 
           <section className="mt-8 border-t border-[#E6E0D5] pt-8">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="font-serif text-xl font-medium text-[#1C1917]">
+                Approved Reviews ({approvedReviews.length})
+              </h3>
+              <span className="font-mono text-xs text-[#1E3A5F] tabular-nums">
+                {averageRating !== null
+                  ? `Average: ${averageRating} / 5`
+                  : 'No approved ratings yet'}
+              </span>
+            </div>
+            {approvedReviews.length === 0 ? (
+              <p className="mt-3 text-xs text-[#57534E]">
+                No moderated reviews have been approved for this destination yet. Pending and
+                rejected submissions are excluded from ratings.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-4">
+                {approvedReviews.map((rev) => (
+                  <article key={rev.id} className="rounded-md border border-[#E6E0D5] bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534E]">
+                      <span>
+                        <strong className="text-[#1C1917]">{rev.authorName}</strong> ·{' '}
+                        {rev.tier === 'verified' ? 'Verified Reviewer (Sim)' : 'Basic Reviewer'}
+                      </span>
+                      <span className="font-mono font-medium text-[#1E3A5F] tabular-nums">
+                        {rev.rating} / 5
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm leading-relaxed text-[#292524]">{rev.comment}</p>
+                    <p className="mt-1.5 text-[11px] text-[#78716C]">
+                      Self-reported visit date: {rev.visitDate} (not independently verified)
+                      {rev.evidenceSummary ? ' · Evidence reviewed by moderator' : ''}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="mt-8 border-t border-[#E6E0D5] pt-8">
             <h3 className="font-serif text-xl font-medium text-[#1C1917]">
               Community Field Notes
             </h3>
@@ -320,6 +380,11 @@ export function DestinationDrawer({
                 required
                 className="mt-2.5 w-full rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm text-[#1C1917] placeholder:text-[#78716C] focus:border-[#1E3A5F] focus:outline-none"
               />
+              {noteError && (
+                <p role="alert" className="mt-2 text-xs text-[#8C2D2D]">
+                  {noteError}
+                </p>
+              )}
               <div className="mt-3 flex items-center justify-between gap-3">
                 <button
                   type="submit"

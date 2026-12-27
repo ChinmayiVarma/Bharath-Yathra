@@ -30,9 +30,11 @@ export function LearnView({
   const currentCard = HERITAGE_FLASHCARDS[cardIndex];
   const alreadyMastered = progress.completedQuizIds.includes(currentQuestion.id);
 
-  const overallAccuracy =
-    progress.answeredQuizIds.length > 0
-      ? Math.round((progress.completedQuizIds.length / progress.answeredQuizIds.length) * 100)
+  const firstAttemptTotal =
+    progress.firstAttemptCorrectIds.length + progress.firstAttemptWrongIds.length;
+  const firstAttemptAccuracy =
+    firstAttemptTotal > 0
+      ? Math.round((progress.firstAttemptCorrectIds.length / firstAttemptTotal) * 100)
       : 0;
 
   const handleSelectOption = (idx: number) => {
@@ -148,8 +150,8 @@ export function LearnView({
             />
           </div>
           <p className="mt-2 font-mono text-[11px] text-[#57534E] tabular-nums">
-            {progress.completedQuizIds.length}/{QUIZ_QUESTIONS.length} mastered · Accuracy{' '}
-            {overallAccuracy}% · {unlockedCount}/{badges.length} badges
+            {progress.completedQuizIds.length}/{QUIZ_QUESTIONS.length} mastered · 1st-attempt accuracy{' '}
+            {firstAttemptAccuracy}% · {unlockedCount}/{badges.length} badges
           </p>
         </div>
       </div>

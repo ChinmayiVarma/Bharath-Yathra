@@ -51,6 +51,7 @@ export interface Destination {
   highlights: string[];
   etiquette: string[];
   image?: string;
+  isGeneratedIllustration?: boolean;
   svgMotif?: 'caves' | 'river' | 'monastery' | 'forest';
   imageCaption: string;
   verifications: number;
@@ -65,11 +66,18 @@ export interface SafetyAlert {
   id: string;
   destinationId: string;
   destinationName: string;
+  state: string;
   severity: 'Advisory' | 'Seasonal' | 'Weather';
   title: string;
   detail: string;
   reportedBy: string;
+  submittedById: string;
+  sourceType: 'sample' | 'community' | 'official_demo';
+  status: 'Pending Review' | 'Approved' | 'Rejected';
+  moderatorNote?: string;
+  moderatedBy?: string;
   reportedAt: string;
+  expiresAt?: string; // Optional ISO timestamp after which the alert stops appearing publicly
 }
 
 export interface QuizQuestion {
@@ -93,6 +101,8 @@ export interface Flashcard {
 export interface ExplorerProgress {
   xp: number;
   streak: number;
+  firstAttemptCorrectIds: string[];
+  firstAttemptWrongIds: string[];
   answeredQuizIds: string[];
   completedQuizIds: string[];
   bookmarks: string[];
@@ -100,6 +110,9 @@ export interface ExplorerProgress {
   verifiedIds: string[];
   safetyChecksRun: number;
   rewardedSafetyCheckDestIds: string[];
+  rewardedNoteDestIds: string[];
+  rewardedReviewDestIds: string[];
+  rewardedSubmissionIds: string[];
   contributionsCount: number;
   reviewedFlashcardIds: string[];
 }

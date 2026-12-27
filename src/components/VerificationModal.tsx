@@ -11,6 +11,11 @@ import {
   simulatePhoneOtpVerification,
   simulateStudentVerification,
 } from '../services/verificationService';
+import {
+  INDIAN_STATES_AND_UTS,
+  isMeaningfulEvidence,
+  normalizeIndianState,
+} from '../utils/permissions';
 import { useModalBehavior } from '../hooks/useModalBehavior';
 
 interface VerificationModalProps {
@@ -54,17 +59,32 @@ export function VerificationModal({
   const [evidenceNote, setEvidenceNote] = useState('');
   const [department, setDepartment] = useState('');
   const [designation, setDesignation] = useState('');
-  const [jurisdiction, setJurisdiction] = useState('');
+  const [jurisdiction, setJurisdiction] = useState('Andhra Pradesh');
 
+  // Reset only when opening a different flow or switching accounts — NEVER when user verification fields update!
   useEffect(() => {
     setError('');
     setSuccessMsg('');
     setOtp('');
     setConsent(false);
+    setEvidenceNote('');
+    setDepartment('');
+    setDesignation('');
+    setJurisdiction('Andhra Pradesh');
     setPhone(user?.phone ?? '');
-  }, [flow, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flow, user?.id]);
 
   if (!flow || !user) return null;
+
+  const isFlowAlreadyDone =
+    !successMsg &&
+    ((flow === 'email_otp' && user.verifications.emailVerified) ||
+      (flow === 'phone_otp' && user.verifications.phoneVerified) ||
+      (flow === 'student_institutional' && user.roles.student === 'verified') ||
+      (flow === 'identity_visitor' && user.roles.traveller === 'verified') ||
+      (flow === 'contributor_face_auth' && user.roles.contributor) ||
+      (flow === 'reviewer_verified' && user.roles.reviewer === 'verified'));
 
   const handleEmailVerify = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,8 +247,9 @@ export function VerificationModal({
   const handleReviewerVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (evidenceNote.trim().length < 10) {
-      return setError('Describe your visit evidence (at least 10 characters, e.g., ticket ref or dated photo summary).');
+    const evCheck = isMeaningfulEvidence(evidenceNote);
+    if (!evCheck.valid) {
+      return setError(evCheck.error ?? 'Describe your visit evidence clearly.');
     }
     if (!user.verifications.phoneVerified && (!isValidPhone(phone) || otp.trim() !== DEMO_PHONE_OTP)) {
       return setError(`Verify your phone number first using the simulated code (${DEMO_PHONE_OTP}).`);
@@ -275,18 +296,23 @@ export function VerificationModal({
 
   const handleGovtRequest = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!department.trim() || !designation.trim() || !jurisdiction.trim()) {
-      return setError('Please provide official department, designation, and assigned jurisdiction.');
+    setError('');
+    if (!department.trim() || !designation.trim()) {
+      return setError('Please provide official department and designation.');
+    }
+    const canonicalState = normalizeIndianState(jurisdiction);
+    if (!canonicalState) {
+      return setError('Select a valid Indian State or Union Territory jurisdiction.');
     }
     onRequestGovtAdmin({
       name: user.name,
       officialEmail: user.email,
       department: department.trim(),
       designation: designation.trim(),
-      jurisdiction: jurisdiction.trim(),
+      jurisdiction: canonicalState,
     });
     setSuccessMsg(
-      'Government / Tourism Admin request submitted. It requires Super Admin approval before admin permissions unlock.',
+      'Government / Tourism Admin request submitted and bound to your account ID. It requires Super Admin approval before admin permissions unlock.',
     );
   };
 
@@ -346,7 +372,10 @@ export function VerificationModal({
 
         {successMsg ? (
           <div className="mt-6 space-y-4">
-            <div className="flex items-start gap-3 rounded-md bg-[#1B4D3E]/10 p-4 text-sm text-[#1B4D3E]">
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-md bg-[#1B4D3E]/10 p-4 text-sm text-[#1B4D3E]"
+            >
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
               <p>{successMsg}</p>
             </div>
@@ -356,6 +385,29 @@ export function VerificationModal({
               className="w-full rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4]"
             >
               Continue to Dashboard
+            </button>
+          </div>
+        ) : isFlowAlreadyDone ? (
+          <div className="mt-6 space-y-4">
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-md bg-[#1B4D3E]/10 p-4 text-sm text-[#1B4D3E]"
+            >
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+              <div>
+                <p className="font-medium">Already completed (simulated)</p>
+                <p className="mt-1 text-xs">
+                  Your account already holds this simulated verification step and reuses it across
+                  eligible roles. No need to submit it again.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4]"
+            >
+              Close
             </button>
           </div>
         ) : (
@@ -727,14 +779,21 @@ export function VerificationModal({
                   placeholder="Official designation"
                   className="w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm"
                 />
-                <input
-                  type="text"
-                  required
-                  value={jurisdiction}
-                  onChange={(e) => setJurisdiction(e.target.value)}
-                  placeholder="Assigned state (e.g., Andhra Pradesh)"
-                  className="w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm"
-                />
+                <label className="block text-xs">
+                  <span className="font-medium text-[#1C1917]">Assigned State / UT Jurisdiction *</span>
+                  <select
+                    required
+                    value={jurisdiction}
+                    onChange={(e) => setJurisdiction(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm"
+                  >
+                    {INDIAN_STATES_AND_UTS.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <button
                   type="submit"
                   className="w-full rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4]"

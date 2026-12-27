@@ -27,24 +27,28 @@ The homepage (`src/components/HomeView.tsx`) introduces the platform, lets guest
 4. **Reviewers / Verifiers** (`Basic Reviewer` · `Verified Reviewer`)
    - Basic Reviewer requires verified contact simulation; all reviews pass through moderation.
    - Verified Reviewer adds simulated identity verification and mandatory visit evidence (evidence is marked unauthenticated pending real verification).
-5. **Admins / Moderators** (`Super Admin` · `Approved Government / Tourism Admin`)
-   - Protected workspace with centralized UI permission helpers (`src/utils/permissions.ts`).
-   - There is **no hardcoded Super Admin password or one-click demo bypass**. On a fresh browser profile, the owner may complete a one-time **First-Run Prototype Owner Setup** with a custom passphrase (hashed client-side via Web Crypto SHA-256). Once claimed, owner setup locks.
-   - Ordinary users cannot self-register as Government Admins; requests enter a Super Admin approval queue with jurisdiction checks (`canModerateDestination`).
+5. **Admins / Moderators** (`Demo Moderator Sandbox` · `Approved Government / Tourism Admin`)
+   - Protected workspace with centralized UI and handler permission helpers (`src/utils/permissions.ts`).
+   - Public self-service Super Admin claim forms have been **removed**. A clearly labelled **Demo Moderator Sandbox** (`demo-sandbox@local.invalid`) lets reviewers inspect moderation queues in this frontend prototype without mimicking real authentication or conferring backend privileges.
+   - Ordinary users cannot self-register as Government Admins. Requests require a **canonical Indian State/UT** jurisdiction, bind strictly to a **stable account ID** (never auto-granted by email string alone), and require explicit Super Admin approval. Jurisdiction restrictions use exact canonical matching (rejecting partial or single-character substrings) and govern both destination and safety-alert moderation.
+   - Self-approval is blocked on submissions, reviews, and community alerts; rejecting or requesting changes on a previously approved destination immediately removes it from public discovery while preserving moderation history.
 
-### Safety & Data Accuracy Policy
+### Safety, Content & Asset Accuracy Policy
 
 - Sample catalog entries (`src/data/destinations.ts`) are explicitly labeled **Sample / Demo**.
-- Auto-generated numeric safety scores (e.g., `82`) and invented local hospitals/contacts have been removed.
-- Unverified safety fields display **`Not yet verified`** / **`Information unavailable`**, paired only with India's official emergency numbers (`112` National Emergency · `1363` Tourist Helpline).
+- Bundled destination images are **AI-generated illustrations**, explicitly labelled as illustrations (not actual photographs of the destinations).
+- The SVG map (`src/components/AtlasMapView.tsx`) is explicitly labelled as an **illustrative vector outline** (not an official Survey of India boundary map).
+- Auto-generated numeric safety scores (e.g., `82`) and invented local hospitals/contacts have been removed. Unverified safety fields display **`Not yet verified`** / **`Information unavailable`**, paired only with India's official emergency numbers (`112` National Emergency · `1363` Tourist Helpline).
 - Approving destination content **never** automatically marks the destination safe.
+- **Safety alerts** require an authenticated account, block impersonation phrasing (`hasAuthorityImpersonation`), enter a `Pending Review` (`Unverified — Pending Moderation`) queue before appearing publicly, support optional expiry durations (`expiresAt`), and clearly distinguish sample demo advisories, approved community reports, and demo moderator notices with source and formatted date.
+- **Storage migration & IDs:** Existing `_v2` localStorage data migrates non-destructively when `_v3` keys are absent (legacy global progress moves into the isolated `'guest'` bucket so it never leaks into registered accounts). New entity IDs use `crypto.randomUUID()` and timestamps use ISO-8601 strings.
 
 ### Preserved Interactive Features
 
-- **Destination Discovery (`ExploreView`)** — editorial catalog with search, region/category/bookmark filters synchronized with the map, and dossier drawer (`DestinationDrawer`).
-- **Interactive India Atlas (`AtlasMapView`)** — geographically projected SVG map with deduplicated markers, synchronized filters, zoom/reset, and empty-state recovery.
-- **Safety Preparedness (`SafetyView`)** — honest unverified safety matrix, dynamic readiness checklist that clears stale results on input change, and community safety alert reporting.
-- **Gamified Learning (`LearnView`)** — corrected heritage quiz (varied answer indices, factual explanations, accurate session and overall accuracy), cultural flashcards, and anti-XP-farming progression (one-time XP per quiz item, flashcard, bookmark, safety checklist, and destination endorsement).
+- **Destination Discovery (`ExploreView`)** — editorial catalog with search, region/category/bookmark filters synchronized with the map, keyboard-operable cards, and dossier drawer (`DestinationDrawer`) displaying **approved reviews only** with accurate average rating.
+- **Interactive India Atlas (`AtlasMapView`)** — geographically projected illustrative SVG map with deduplicated markers, synchronized `Saved Only` filter, zoom/reset, and empty-state recovery.
+- **Safety Preparedness (`SafetyView`)** — honest unverified safety matrix, dynamic readiness checklist that clears stale results on input change, and moderated community safety alert reporting.
+- **Gamified Learning (`LearnView`)** — corrected heritage quiz (tracks **first-attempt accuracy** strictly so retries do not inflate scores), cultural flashcards, and anti-XP-farming progression (one-time XP per quiz item, flashcard, bookmark, safety checklist, field note, review, endorsed destination, and approved submission — isolated per account ID in `localStorage`).
 
 ---
 
@@ -53,13 +57,15 @@ The homepage (`src/components/HomeView.tsx`) introduces the platform, lets guest
 | Capability | Current Prototype | Production Requirement |
 | --- | --- | --- |
 | Account Auth & Passwords | Browser `localStorage` with Web Crypto SHA-256 hash | Server-side Auth (e.g., Firebase Auth / OIDC / Argon2id sessions) |
+| Super Admin / Moderator Access | Clearly labelled Demo Moderator Sandbox (local only) | Trusted backend IAM / signed custom claims & server-side RBAC |
 | Email / Phone OTP | Strict simulated match (`482910` / `639204`) | Transactional email & SMS OTP API |
 | Student Institutional Verification | Simulated check returning `SIM-STU-*` ref | Institutional SSO / academic email verification API |
 | Indian Resident Identity & Face Auth | Simulated consent flow only | Authorized UIDAI Aadhaar Face Auth partner via secure backend |
 | Foreign Visitor Identity | Simulated consent flow only | Authorized passport KYC provider returning masked status |
-| RBAC, Moderation & Audit History | Client-side state in `localStorage` | Backend API + relational DB with server-enforced authorization |
-| Media & Visit Evidence | Metadata labels (`mediaAuthenticated: false`) | Signed object storage upload + server-side authenticity checks |
+| RBAC, Moderation & Audit History | Client-side state in `localStorage` (version `_v3` with recovery warnings) | Backend API + relational DB with server-enforced authorization |
+| Media & Visit Evidence | Metadata labels (`mediaAuthenticated: false`, `evidenceAuthenticated: false`) | Signed object storage upload + server-side authenticity checks |
 | Safety Metrics & Local Facilities | Displayed as `Not yet verified` / `Information unavailable` | Verified field surveys / authoritative government tourism & health APIs |
+| Destination Visuals & Map | Bundled AI-generated illustrations & illustrative SVG outline | Licensed genuine photography & certified Survey of India / GIS basemap |
 
 ### Privacy Note
 

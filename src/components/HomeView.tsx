@@ -113,14 +113,17 @@ export function HomeView({
             <div className="relative h-full min-h-[290px] overflow-hidden rounded-lg bg-[#ECE7DD]">
               <img
                 src={HERO_IMAGE}
-                alt="Gandikota red sandstone gorge winding along the Pennar River in Andhra Pradesh"
+                alt="AI-generated illustration inspired by Gandikota sandstone gorge along the Pennar River (not an actual photograph)"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
+              <span className="pointer-events-none absolute left-3 top-3 rounded bg-[#1C1917]/75 px-2 py-0.5 text-[10px] font-medium tracking-wide text-[#FAF8F4]">
+                AI illustration
+              </span>
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-5">
                 <p className="font-serif text-sm italic text-[#FAF8F4]">
-                  Gandikota Gorge &amp; Fort, Andhra Pradesh — sample heritage entry; field safety
-                  data not yet verified
+                  AI-generated illustration inspired by Gandikota Gorge &amp; Fort, Andhra Pradesh
+                  (not an actual photograph) — field safety data not yet verified
                 </p>
               </div>
             </div>
@@ -244,8 +247,17 @@ export function HomeView({
           {featured.map((dest) => (
             <article
               key={dest.id}
+              role="button"
+              tabIndex={0}
+              aria-label={`Open dossier for ${dest.name}, ${dest.state}`}
               onClick={() => onSelectDestination(dest.id)}
-              className="group cursor-pointer"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectDestination(dest.id);
+                }
+              }}
+              className="group cursor-pointer rounded-lg"
             >
               <DestinationMedia destination={dest} className="rounded-lg" />
               <p className="mt-3 text-xs text-[#57534E]">

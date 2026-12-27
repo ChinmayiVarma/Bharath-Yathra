@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, ArrowUpRight, Shield, Navigation, Search } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCcw, ArrowUpRight, Shield, Navigation, Search, Bookmark } from 'lucide-react';
 import type { Category, Destination, Region } from '../types';
 import {
   INDIA_PATH_D,
@@ -16,13 +16,16 @@ import { deduplicateById } from '../utils/storage';
 
 interface AtlasMapViewProps {
   destinations: Destination[];
+  bookmarks: string[];
   selectedId: string | null;
   query: string;
   regionFilter: 'All' | Region;
   categoryFilter: 'All' | Category;
+  savedOnly: boolean;
   onQueryChange: (q: string) => void;
   onRegionChange: (r: 'All' | Region) => void;
   onCategoryChange: (c: 'All' | Category) => void;
+  onSavedOnlyChange: (val: boolean) => void;
   onResetFilters: () => void;
   onSelectPin: (id: string) => void;
   onOpenDrawer: (id: string) => void;
@@ -39,13 +42,16 @@ const CATEGORIES: ('All' | Category)[] = [
 
 export function AtlasMapView({
   destinations,
+  bookmarks,
   selectedId,
   query,
   regionFilter,
   categoryFilter,
+  savedOnly,
   onQueryChange,
   onRegionChange,
   onCategoryChange,
+  onSavedOnlyChange,
   onResetFilters,
   onSelectPin,
   onOpenDrawer,
@@ -57,6 +63,7 @@ export function AtlasMapView({
     const q = query.trim().toLowerCase();
     const deduped = deduplicateById(destinations);
     return deduped.filter((d) => {
+      if (savedOnly && !bookmarks.includes(d.id)) return false;
       if (regionFilter !== 'All' && d.region !== regionFilter) return false;
       if (categoryFilter !== 'All' && d.category !== categoryFilter) return false;
       if (!q) return true;
@@ -66,7 +73,7 @@ export function AtlasMapView({
         d.district.toLowerCase().includes(q)
       );
     });
-  }, [destinations, query, regionFilter, categoryFilter]);
+  }, [destinations, bookmarks, savedOnly, query, regionFilter, categoryFilter]);
 
   // Never show a stale marker that was filtered out
   const activeDestination = useMemo(() => {
@@ -96,15 +103,15 @@ export function AtlasMapView({
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">
-              Interactive Vector Atlas · Synced Filters
+              Illustrative Reference Map · Synced Filters
             </p>
             <h1 className="mt-2 font-serif text-3xl font-medium tracking-tight text-[#1C1917] sm:text-4xl">
-              Subcontinent Heritage Map
+              Subcontinent Heritage Atlas
             </h1>
             <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#57534E]">
-              Pins are plotted from exact latitude/longitude coordinates. Filters stay synchronized
-              with the Explore catalog. Live map APIs (e.g., Google Maps) are planned for future
-              integration.
+              Simplified <strong>illustrative vector outline</strong> (not an official Survey of
+              India boundary map). Pins reflect destination coordinates and stay fully synchronized
+              with Explore filters, including Saved Only.
             </p>
           </div>
 
@@ -138,18 +145,33 @@ export function AtlasMapView({
             ))}
           </div>
 
-          <select
-            aria-label="Filter by category"
-            value={categoryFilter}
-            onChange={(e) => onCategoryChange(e.target.value as 'All' | Category)}
-            className="rounded-md border border-[#D6CEBE] bg-white px-3 py-1.5 text-xs font-medium text-[#1C1917] focus:border-[#1E3A5F] focus:outline-none"
-          >
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {c === 'All' ? 'All Categories' : c}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSavedOnlyChange(!savedOnly)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                savedOnly
+                  ? 'border-[#1E3A5F] bg-[#1E3A5F] text-[#FAF8F4]'
+                  : 'border-[#D6CEBE] bg-white text-[#1C1917] hover:bg-[#F2EFE9]'
+              }`}
+            >
+              <Bookmark className="h-3.5 w-3.5" fill={savedOnly ? 'currentColor' : 'none'} />
+              Saved Only ({bookmarks.length})
+            </button>
+
+            <select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(e) => onCategoryChange(e.target.value as 'All' | Category)}
+              className="rounded-md border border-[#D6CEBE] bg-white px-3 py-1.5 text-xs font-medium text-[#1C1917] focus:border-[#1E3A5F] focus:outline-none"
+            >
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c === 'All' ? 'All Categories' : c}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -324,6 +346,9 @@ export function AtlasMapView({
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-[#57534E]" aria-hidden="true" />
               Safety not yet verified
+            </span>
+            <span className="ml-auto text-[11px] text-[#78716C]">
+              Illustrative outline · Not an official Survey of India boundary map
             </span>
           </div>
         </div>
