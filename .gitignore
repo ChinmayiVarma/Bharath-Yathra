@@ -4,3 +4,5 @@ node_modules/
 !.env.example
 dist/
 .vscode/
+VITE_SUPABASE_URL=https://ekzcquaqcmnbhftcsztx.supabase.co
+VITE_SUPABASE_ANON_KEY=sb_publishable_F2-CbNIOuxP52VkJ9Rw2ZQ_Ck3FsW2U
