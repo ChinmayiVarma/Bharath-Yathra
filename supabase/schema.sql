@@ -117,3 +117,74 @@ as $$
     and r.role_name in ('super_admin','govt_admin','verifier')
   );
 $$;
+-- Quiz and Flashcards
+create table public.quiz_questions (
+  id uuid primary key default gen_random_uuid(),
+  destination_id integer not null references public.destinations(id) on delete cascade,
+  question text not null,
+  option_a text not null,
+  option_b text not null,
+  option_c text not null,
+  option_d text not null,
+  correct_option text not null check (correct_option in ('A','B','C','D')),
+  explanation text,
+  difficulty text default 'easy',
+  points int not null default 10,
+  created_at timestamptz default now()
+);
+
+create table public.flashcards (
+  id uuid primary key default gen_random_uuid(),
+  destination_id integer not null references public.destinations(id) on delete cascade,
+  front_text text not null,
+  back_text text not null,
+  category text,
+  points int not null default 2,
+  created_at timestamptz default now()
+);
+
+create table public.user_progress (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  quiz_question_id uuid references public.quiz_questions(id) on delete cascade,
+  flashcard_id uuid references public.flashcards(id) on delete cascade,
+  is_correct boolean,
+  points_earned int not null default 0,
+  created_at timestamptz default now(),
+  check (
+    (quiz_question_id is not null and flashcard_id is null) or
+    (quiz_question_id is null and flashcard_id is not null)
+  )
+);
+
+create unique index one_quiz_points_per_user
+on public.user_progress(user_id, quiz_question_id)
+where quiz_question_id is not null;
+
+create unique index one_flashcard_points_per_user
+on public.user_progress(user_id, flashcard_id)
+where flashcard_id is not null;
+
+alter table public.quiz_questions enable row level security;
+alter table public.flashcards enable row level security;
+alter table public.user_progress enable row level security;
+
+create policy "Public can read quiz questions"
+on public.quiz_questions for select
+to anon, authenticated
+using (true);
+
+create policy "Public can read flashcards"
+on public.flashcards for select
+to anon, authenticated
+using (true);
+
+create policy "Users can read own progress"
+on public.user_progress for select
+to authenticated
+using (auth.uid() = user_id);
+
+create policy "Users can insert own progress"
+on public.user_progress for insert
+to authenticated
+with check (auth.uid() = user_id);
