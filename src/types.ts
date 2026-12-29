@@ -100,11 +100,13 @@ export interface SafetyAlert {
 export interface QuizQuestion {
   id: string;
   prompt: string;
-  region: Region;
+  region: Region | string;
   options: string[];
-  correctIndex: number;
-  explanation: string;
+  correctIndex: number | null;
+  explanation: string | null;
   xp: number;
+  destinationId?: number;
+  difficulty?: string;
 }
 
 export interface Flashcard {
@@ -112,7 +114,9 @@ export interface Flashcard {
   term: string;
   origin: string;
   meaning: string;
-  tip: string;
+  tip?: string;
+  xp?: number;
+  destinationId?: number;
 }
 
 export interface ExplorerProgress {

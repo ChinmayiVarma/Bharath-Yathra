@@ -1,16 +1,26 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Award, CheckCircle2, RotateCw, ArrowRight, BookOpen, RotateCcw } from 'lucide-react';
-import type { ExplorerProgress } from '../types';
+import type { ExplorerProgress, Flashcard, QuizQuestion } from '../types';
 import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS, getExplorerRank } from '../data/learning';
 
 interface LearnViewProps {
   progress: ExplorerProgress;
-  onAnswerQuestion: (questionId: string, isCorrect: boolean, xpValue: number) => void;
-  onReviewFlashcard: (cardId: string) => void;
+  questions?: QuizQuestion[];
+  flashcards?: Flashcard[];
+  isLoading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
+  onAnswerQuestion: (questionId: string, isCorrect: boolean | null, xpValue: number) => void;
+  onReviewFlashcard: (cardId: string, xpValue?: number) => void;
 }
 
 export function LearnView({
   progress,
+  questions = QUIZ_QUESTIONS,
+  flashcards = HERITAGE_FLASHCARDS,
+  isLoading = false,
+  loadError = null,
+  onRetryLoad,
   onAnswerQuestion,
   onReviewFlashcard,
 }: LearnViewProps) {
@@ -23,12 +33,31 @@ export function LearnView({
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
 
+  useEffect(() => {
+    if (questions.length > 0 && questionIndex >= questions.length) {
+      setQuestionIndex(0);
+      setSelectedOption(null);
+      setQuizFinished(false);
+    }
+  }, [questions.length, questionIndex]);
+
+  useEffect(() => {
+    if (flashcards.length > 0 && cardIndex >= flashcards.length) {
+      setCardIndex(0);
+      setFlipped(false);
+    }
+  }, [flashcards.length, cardIndex]);
+
   const rank = getExplorerRank(progress.xp);
   const pct = Math.min(100, Math.round((progress.xp / rank.nextXp) * 100));
 
-  const currentQuestion = QUIZ_QUESTIONS[questionIndex];
-  const currentCard = HERITAGE_FLASHCARDS[cardIndex];
-  const alreadyMastered = progress.completedQuizIds.includes(currentQuestion.id);
+  const currentQuestion = questions[questionIndex];
+  const currentCard = flashcards[cardIndex];
+  const alreadyMastered = currentQuestion
+    ? progress.completedQuizIds.includes(currentQuestion.id) ||
+      (currentQuestion.correctIndex === null &&
+        progress.answeredQuizIds.includes(currentQuestion.id))
+    : false;
 
   const firstAttemptTotal =
     progress.firstAttemptCorrectIds.length + progress.firstAttemptWrongIds.length;
@@ -38,8 +67,13 @@ export function LearnView({
       : 0;
 
   const handleSelectOption = (idx: number) => {
-    if (selectedOption !== null) return;
+    if (selectedOption !== null || !currentQuestion) return;
     setSelectedOption(idx);
+    if (currentQuestion.correctIndex === null) {
+      setSessionAnswered((n) => n + 1);
+      onAnswerQuestion(currentQuestion.id, null, currentQuestion.xp);
+      return;
+    }
     const isCorrect = idx === currentQuestion.correctIndex;
     setSessionAnswered((n) => n + 1);
     if (isCorrect) setSessionCorrect((n) => n + 1);
@@ -48,7 +82,7 @@ export function LearnView({
 
   const handleNextQuestion = () => {
     setSelectedOption(null);
-    if (questionIndex + 1 >= QUIZ_QUESTIONS.length) {
+    if (questionIndex + 1 >= questions.length) {
       setQuizFinished(true);
     } else {
       setQuestionIndex((prev) => prev + 1);
@@ -64,16 +98,18 @@ export function LearnView({
   };
 
   const handleFlipCard = () => {
+    if (!currentCard) return;
     const nextFlipped = !flipped;
     setFlipped(nextFlipped);
     if (nextFlipped) {
-      onReviewFlashcard(currentCard.id);
+      onReviewFlashcard(currentCard.id, currentCard.xp ?? 10);
     }
   };
 
   const handleNextCard = () => {
+    if (flashcards.length === 0) return;
     setFlipped(false);
-    setCardIndex((prev) => (prev + 1) % HERITAGE_FLASHCARDS.length);
+    setCardIndex((prev) => (prev + 1) % flashcards.length);
   };
 
   const badges = [
@@ -150,7 +186,7 @@ export function LearnView({
             />
           </div>
           <p className="mt-2 font-mono text-[11px] text-[#57534E] tabular-nums">
-            {progress.completedQuizIds.length}/{QUIZ_QUESTIONS.length} mastered · 1st-attempt accuracy{' '}
+            {progress.completedQuizIds.length}/{questions.length} mastered · 1st-attempt accuracy{' '}
             {firstAttemptAccuracy}% · {unlockedCount}/{badges.length} badges
           </p>
         </div>
@@ -158,14 +194,45 @@ export function LearnView({
 
       <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-12">
         <div className="rounded-lg border border-[#E6E0D5] bg-white p-6 sm:p-8 lg:col-span-7">
-          {quizFinished ? (
+          {isLoading && questions.length === 0 ? (
+            <div className="py-12 text-center">
+              <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">Loading Quiz</p>
+              <p className="mt-2 text-sm text-[#57534E]">
+                Fetching heritage discovery questions...
+              </p>
+            </div>
+          ) : loadError && questions.length === 0 ? (
+            <div className="py-10 text-center">
+              <p className="text-xs uppercase tracking-[0.14em] text-[#8C2D2D]">
+                Unable to Load Quiz
+              </p>
+              <p className="mt-2 text-sm text-[#57534E]">{loadError}</p>
+              {onRetryLoad && (
+                <button
+                  type="button"
+                  onClick={onRetryLoad}
+                  className="mt-5 inline-flex items-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Retry
+                </button>
+              )}
+            </div>
+          ) : !currentQuestion ? (
+            <div className="py-12 text-center">
+              <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">Heritage Quiz</p>
+              <p className="mt-2 text-sm text-[#57534E]">
+                No quiz questions are available yet.
+              </p>
+            </div>
+          ) : quizFinished ? (
             <div className="py-8 text-center">
               <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">Quiz Complete</p>
               <h2 className="mt-2 font-serif text-3xl font-medium text-[#1C1917]">
                 Session Score: {sessionCorrect} / {sessionAnswered}
               </h2>
               <p className="mt-2 text-sm text-[#57534E]">
-                You have mastered {progress.completedQuizIds.length} of {QUIZ_QUESTIONS.length}{' '}
+                You have mastered {progress.completedQuizIds.length} of {questions.length}{' '}
                 unique questions. Retaking lets you practice without duplicating XP.
               </p>
               <button
@@ -181,7 +248,7 @@ export function LearnView({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534E]">
                 <span className="font-mono tabular-nums">
-                  Question {questionIndex + 1} of {QUIZ_QUESTIONS.length} · {currentQuestion.region} India
+                  Question {questionIndex + 1} of {questions.length} · {currentQuestion.region} India
                 </span>
                 <span className="font-mono tabular-nums">
                   {alreadyMastered ? 'XP claimed' : `+${currentQuestion.xp} XP`}
@@ -195,15 +262,18 @@ export function LearnView({
               <div className="mt-6 space-y-2.5">
                 {currentQuestion.options.map((opt, idx) => {
                   const isSelected = selectedOption === idx;
-                  const isCorrect = idx === currentQuestion.correctIndex;
+                  const hasClientKey = currentQuestion.correctIndex !== null;
+                  const isCorrect = hasClientKey && idx === currentQuestion.correctIndex;
                   let stateClass =
                     'border-[#E6E0D5] bg-[#FAF8F4] text-[#1C1917] hover:border-[#1E3A5F]';
 
                   if (selectedOption !== null) {
                     if (isCorrect) {
                       stateClass = 'border-[#1B4D3E] bg-[#1B4D3E]/8 text-[#1B4D3E]';
-                    } else if (isSelected) {
+                    } else if (isSelected && hasClientKey) {
                       stateClass = 'border-[#8C2D2D] bg-[#8C2D2D]/8 text-[#8C2D2D]';
+                    } else if (isSelected) {
+                      stateClass = 'border-[#1E3A5F] bg-[#1E3A5F]/8 text-[#1E3A5F]';
                     } else {
                       stateClass = 'border-[#E6E0D5] bg-[#FAF8F4] text-[#78716C] opacity-75';
                     }
@@ -229,19 +299,22 @@ export function LearnView({
               {selectedOption !== null && (
                 <div className="mt-6 rounded-md bg-[#F2EFE9] p-4">
                   <p className="text-xs font-medium text-[#1C1917]">
-                    {selectedOption === currentQuestion.correctIndex
-                      ? 'Correct — well spotted.'
-                      : `Incorrect. Correct answer: ${currentQuestion.options[currentQuestion.correctIndex]}`}
+                    {currentQuestion.correctIndex === null
+                      ? 'Answer recorded.'
+                      : selectedOption === currentQuestion.correctIndex
+                        ? 'Correct — well spotted.'
+                        : `Incorrect. Correct answer: ${currentQuestion.options[currentQuestion.correctIndex]}`}
                   </p>
                   <p className="mt-1.5 text-sm leading-relaxed text-[#57534E]">
-                    {currentQuestion.explanation}
+                    {currentQuestion.explanation ??
+                      'Answer key and explanation are protected until server-side grading is verified.'}
                   </p>
                   <button
                     type="button"
                     onClick={handleNextQuestion}
                     className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#1E3A5F] px-4 py-2 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
                   >
-                    {questionIndex + 1 >= QUIZ_QUESTIONS.length ? 'View Session Score' : 'Next question'}
+                    {questionIndex + 1 >= questions.length ? 'View Session Score' : 'Next question'}
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
@@ -257,51 +330,78 @@ export function LearnView({
               Field Deck
             </span>
             <span className="font-mono tabular-nums">
-              {cardIndex + 1} / {HERITAGE_FLASHCARDS.length}
+              {flashcards.length > 0 ? `${cardIndex + 1} / ${flashcards.length}` : '0 / 0'}
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleFlipCard}
-            className="mt-5 flex min-h-[250px] flex-1 flex-col items-start justify-between rounded-lg border border-[#DED8CC] bg-[#FAF8F4] p-6 text-left transition-colors hover:border-[#1E3A5F]"
-          >
-            {!flipped ? (
-              <>
-                <span className="text-xs uppercase tracking-[0.12em] text-[#57534E]">
-                  {currentCard.origin}
-                </span>
-                <p className="my-auto font-serif text-3xl font-medium text-[#1C1917]">
-                  {currentCard.term}
-                </p>
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]">
-                  <RotateCw className="h-3.5 w-3.5" />
-                  Tap to reveal meaning
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="text-xs uppercase tracking-[0.12em] text-[#1B4D3E]">
-                  {currentCard.term} · Field Note
-                </span>
-                <div className="my-auto space-y-3">
-                  <p className="text-sm leading-relaxed text-[#1C1917]">{currentCard.meaning}</p>
-                  <p className="text-xs italic leading-relaxed text-[#57534E]">
-                    Tip: {currentCard.tip}
+          {isLoading && flashcards.length === 0 ? (
+            <div className="mt-5 flex min-h-[250px] flex-1 items-center justify-center rounded-lg border border-[#DED8CC] bg-[#FAF8F4] p-6 text-center">
+              <p className="text-sm text-[#57534E]">Loading heritage flashcards...</p>
+            </div>
+          ) : loadError && flashcards.length === 0 ? (
+            <div className="mt-5 flex min-h-[250px] flex-1 flex-col items-center justify-center rounded-lg border border-[#DED8CC] bg-[#FAF8F4] p-6 text-center">
+              <p className="text-sm text-[#8C2D2D]">{loadError}</p>
+              {onRetryLoad && (
+                <button
+                  type="button"
+                  onClick={onRetryLoad}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#1E3A5F] px-3 py-1.5 text-xs font-medium text-[#FAF8F4] hover:bg-[#152B47]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Retry
+                </button>
+              )}
+            </div>
+          ) : !currentCard ? (
+            <div className="mt-5 flex min-h-[250px] flex-1 items-center justify-center rounded-lg border border-[#DED8CC] bg-[#FAF8F4] p-6 text-center">
+              <p className="text-sm text-[#57534E]">No flashcards are available yet.</p>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleFlipCard}
+              className="mt-5 flex min-h-[250px] flex-1 flex-col items-start justify-between rounded-lg border border-[#DED8CC] bg-[#FAF8F4] p-6 text-left transition-colors hover:border-[#1E3A5F]"
+            >
+              {!flipped ? (
+                <>
+                  <span className="text-xs uppercase tracking-[0.12em] text-[#57534E]">
+                    {currentCard.origin}
+                  </span>
+                  <p className="my-auto font-serif text-3xl font-medium text-[#1C1917]">
+                    {currentCard.term}
                   </p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#57534E]">
-                  <RotateCw className="h-3.5 w-3.5" />
-                  Flip back
-                </span>
-              </>
-            )}
-          </button>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]">
+                    <RotateCw className="h-3.5 w-3.5" />
+                    Tap to reveal meaning
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-xs uppercase tracking-[0.12em] text-[#1B4D3E]">
+                    {currentCard.term} · Field Note
+                  </span>
+                  <div className="my-auto space-y-3">
+                    <p className="text-sm leading-relaxed text-[#1C1917]">{currentCard.meaning}</p>
+                    {currentCard.tip && (
+                      <p className="text-xs italic leading-relaxed text-[#57534E]">
+                        Tip: {currentCard.tip}
+                      </p>
+                    )}
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#57534E]">
+                    <RotateCw className="h-3.5 w-3.5" />
+                    Flip back
+                  </span>
+                </>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
             onClick={handleNextCard}
-            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-4 py-2 text-sm font-medium text-[#1C1917] hover:bg-white"
+            disabled={flashcards.length === 0}
+            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-4 py-2 text-sm font-medium text-[#1C1917] hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             Next term
             <ArrowRight className="h-4 w-4" />

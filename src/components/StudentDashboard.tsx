@@ -1,19 +1,29 @@
 import { GraduationCap, CheckCircle2, ArrowRight } from 'lucide-react';
-import type { ExplorerProgress } from '../types';
+import type { ExplorerProgress, Flashcard, QuizQuestion } from '../types';
 import type { UserAccount, VerificationFlowKind } from '../types/rbac';
 import { LearnView } from './LearnView';
 
 interface StudentDashboardProps {
   user: UserAccount;
   progress: ExplorerProgress;
+  questions?: QuizQuestion[];
+  flashcards?: Flashcard[];
+  isLoading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
   onStartVerification: (flow: VerificationFlowKind) => void;
-  onAnswerQuestion: (questionId: string, isCorrect: boolean, xpValue: number) => void;
-  onReviewFlashcard: (cardId: string) => void;
+  onAnswerQuestion: (questionId: string, isCorrect: boolean | null, xpValue: number) => void;
+  onReviewFlashcard: (cardId: string, xpValue?: number) => void;
 }
 
 export function StudentDashboard({
   user,
   progress,
+  questions,
+  flashcards,
+  isLoading,
+  loadError,
+  onRetryLoad,
   onStartVerification,
   onAnswerQuestion,
   onReviewFlashcard,
@@ -90,6 +100,11 @@ export function StudentDashboard({
       {/* Reuse existing Gamified LearnView intact */}
       <LearnView
         progress={progress}
+        questions={questions}
+        flashcards={flashcards}
+        isLoading={isLoading}
+        loadError={loadError}
+        onRetryLoad={onRetryLoad}
         onAnswerQuestion={onAnswerQuestion}
         onReviewFlashcard={onReviewFlashcard}
       />

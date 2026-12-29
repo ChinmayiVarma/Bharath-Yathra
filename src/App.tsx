@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ArrowRight, Compass, RotateCcw, AlertCircle, AlertTriangle } from 'lucide-react';
 import type {
   AlertModerationHistoryEntry,
@@ -7,9 +7,14 @@ import type {
   ExplorerProgress,
   FieldNote,
   FieldNoteAuthorKind,
+  Flashcard,
+  QuizQuestion,
   Region,
   SafetyAlert,
 } from './types';
+import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS } from './data/learning';
+import { fetchLearningContent } from './services/learningService';
+import { isSupabaseConfigured } from './lib/supabase';
 import type {
   AppScreen,
   DestinationSubmission,
@@ -607,6 +612,31 @@ export function App() {
   const [submissions, setSubmissions] = useState<DestinationSubmission[]>(initialState.submissions);
   const [reviews, setReviews] = useState<ReviewSubmission[]>(initialState.reviews);
   const [govtRequests, setGovtRequests] = useState<GovtAdminRequest[]>(initialState.govtRequests);
+
+  const [learningQuestions, setLearningQuestions] = useState<QuizQuestion[]>(() =>
+    isSupabaseConfigured() ? [] : QUIZ_QUESTIONS,
+  );
+  const [learningFlashcards, setLearningFlashcards] = useState<Flashcard[]>(() =>
+    isSupabaseConfigured() ? [] : HERITAGE_FLASHCARDS,
+  );
+  const [learningLoading, setLearningLoading] = useState<boolean>(() => isSupabaseConfigured());
+  const [learningError, setLearningError] = useState<string | null>(null);
+
+  const loadLearningContent = useCallback(async () => {
+    setLearningLoading(true);
+    setLearningError(null);
+    const result = await fetchLearningContent();
+    setLearningQuestions(result.questions);
+    setLearningFlashcards(result.flashcards);
+    setLearningError(result.error);
+    setLearningLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (isSupabaseConfigured()) {
+      void loadLearningContent();
+    }
+  }, [loadLearningContent]);
 
   const currentUser = useMemo<UserAccount | null>(() => {
     if (!sessionUserId) return null;
@@ -1995,12 +2025,19 @@ export function App() {
   };
 
   // Accurate quiz tracking: first attempt outcome is locked forever (retries don't inflate accuracy)
-  const handleAnswerQuestion = (questionId: string, isCorrect: boolean, xpValue: number) => {
+  const handleAnswerQuestion = (questionId: string, isCorrect: boolean | null, xpValue: number) => {
     updateActiveProgress((prev) => {
       const alreadyMastered = prev.completedQuizIds.includes(questionId);
       const answeredQuizIds = prev.answeredQuizIds.includes(questionId)
         ? prev.answeredQuizIds
         : [...prev.answeredQuizIds, questionId];
+
+      if (isCorrect === null) {
+        return {
+          ...prev,
+          answeredQuizIds,
+        };
+      }
 
       const hasFirstAttempt =
         prev.firstAttemptCorrectIds.includes(questionId) ||
@@ -2037,13 +2074,13 @@ export function App() {
     });
   };
 
-  const handleReviewFlashcard = (cardId: string) => {
+  const handleReviewFlashcard = (cardId: string, xpValue = 10) => {
     updateActiveProgress((prev) => {
       if (prev.reviewedFlashcardIds.includes(cardId)) return prev;
       return {
         ...prev,
         reviewedFlashcardIds: [...prev.reviewedFlashcardIds, cardId],
-        xp: prev.xp + 10,
+        xp: prev.xp + xpValue,
       };
     });
   };
@@ -2305,6 +2342,11 @@ export function App() {
         {screen === 'learn' && (
           <LearnView
             progress={progress}
+            questions={learningQuestions}
+            flashcards={learningFlashcards}
+            isLoading={learningLoading}
+            loadError={learningError}
+            onRetryLoad={loadLearningContent}
             onAnswerQuestion={handleAnswerQuestion}
             onReviewFlashcard={handleReviewFlashcard}
           />
@@ -2316,6 +2358,11 @@ export function App() {
               <StudentDashboard
                 user={currentUser}
                 progress={progress}
+                questions={learningQuestions}
+                flashcards={learningFlashcards}
+                isLoading={learningLoading}
+                loadError={learningError}
+                onRetryLoad={loadLearningContent}
                 onStartVerification={setVerificationFlow}
                 onAnswerQuestion={handleAnswerQuestion}
                 onReviewFlashcard={handleReviewFlashcard}
