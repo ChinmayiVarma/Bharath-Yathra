@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Compass, MapPinPlus, ShieldCheck, UserCheck } from 'lucide-react';
+import { ArrowRight, BookOpen, Compass, MapPinPlus, UserCheck } from 'lucide-react';
 import type { Destination } from '../types';
 import type { RoleCategory, UserAccount } from '../types/rbac';
 import { HERO_IMAGE } from '../data/destinations';
@@ -15,12 +15,11 @@ interface HomeViewProps {
   onSelectDestination: (id: string) => void;
 }
 
-const CATEGORY_ICONS: Record<RoleCategory, typeof BookOpen> = {
+const CATEGORY_ICONS: Record<Exclude<RoleCategory, 'admin'>, typeof BookOpen> = {
   student: BookOpen,
   traveller: Compass,
   contributor: MapPinPlus,
   reviewer: UserCheck,
-  admin: ShieldCheck,
 };
 
 export function HomeView({
@@ -103,8 +102,7 @@ export function HomeView({
                 )}
               </div>
               <p className="text-xs text-[#78716C]">
-                One account unlocks multiple roles. Browse destinations, maps, safety guides, and
-                quizzes freely at any time.
+                Browse destinations, maps, safety guides, and quizzes freely at any time.
               </p>
             </div>
           </div>
@@ -131,7 +129,7 @@ export function HomeView({
         </div>
       </section>
 
-      {/* Five Distinct User Category Entry Cards */}
+      {/* Public User Category Entry Cards */}
       <section className="border-y border-[#E6E0D5] bg-[#F2EFE9]/55 py-14 lg:py-16">
         <div className="mx-auto max-w-6xl px-6 sm:px-8">
           <div className="max-w-2xl">
@@ -142,23 +140,19 @@ export function HomeView({
               Built for every steward of India’s heritage.
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-[#57534E]">
-              Each category opens a dedicated workspace with tailored permissions. You can start
-              with one role and unlock additional access later from the same account.
+              Each category opens a dedicated workspace with tailored permissions.
             </p>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {ROLE_CATEGORIES.map((category, index) => {
+          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
+            {ROLE_CATEGORIES.filter(
+              (c): c is typeof c & { id: Exclude<RoleCategory, 'admin'> } => c.id !== 'admin',
+            ).map((category, index) => {
               const Icon = CATEGORY_ICONS[category.id];
-              const isAdmin = category.id === 'admin';
               return (
                 <article
                   key={category.id}
-                  className={`flex flex-col justify-between rounded-lg border p-6 transition-colors ${
-                    isAdmin
-                      ? 'border-[#D6CEBE] bg-[#ECE7DD]/70'
-                      : 'border-[#E6E0D5] bg-[#FAF8F4] hover:border-[#B8AE9E]'
-                  }`}
+                  className="flex flex-col justify-between rounded-lg border border-[#E6E0D5] bg-[#FAF8F4] p-6 transition-colors hover:border-[#B8AE9E]"
                 >
                   <div>
                     <div className="flex items-center justify-between text-xs text-[#57534E]">
@@ -179,11 +173,7 @@ export function HomeView({
                     <button
                       type="button"
                       onClick={() => onSelectCategory(category.id)}
-                      className={`mt-4 inline-flex w-full items-center justify-between rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
-                        isAdmin
-                          ? 'border border-[#B8AE9E] bg-transparent text-[#1C1917] hover:bg-[#FAF8F4]'
-                          : 'bg-[#1E3A5F] text-[#FAF8F4] hover:bg-[#152B47]'
-                      }`}
+                      className="mt-4 inline-flex w-full items-center justify-between rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47]"
                     >
                       <span>{category.ctaLabel}</span>
                       <ArrowRight className="h-4 w-4" />
@@ -192,34 +182,6 @@ export function HomeView({
                 </article>
               );
             })}
-
-            {/* Sixth editorial balance block: Single-account principle */}
-            <article className="flex flex-col justify-between rounded-lg border border-dashed border-[#C7BEB0] bg-transparent p-6">
-              <div>
-                <p className="text-xs uppercase tracking-[0.12em] text-[#57534E]">
-                  Single Account Model
-                </p>
-                <h3 className="mt-4 font-serif text-2xl font-medium text-[#1C1917]">
-                  One account, multiple roles.
-                </h3>
-                <p className="mt-3 text-sm leading-relaxed text-[#57534E]">
-                  Never register twice. Verify your email, phone, or institutional details once—we
-                  reuse completed verifications whenever you unlock another role.
-                </p>
-                <ul className="mt-4 space-y-2 text-xs text-[#292524]">
-                  <li>• Student → also explore as a Traveller</li>
-                  <li>• Traveller → upgrade to Destination Contributor</li>
-                  <li>• Contributor → participate as a Verified Reviewer</li>
-                </ul>
-              </div>
-
-              <div className="mt-6 border-t border-[#E6E0D5] pt-4">
-                <p className="text-xs text-[#78716C]">
-                  Prototype note: Identity & UIDAI Aadhaar Face Auth flows are simulated in this
-                  frontend preview.
-                </p>
-              </div>
-            </article>
           </div>
         </div>
       </section>

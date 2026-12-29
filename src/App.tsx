@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS } from './data/learning';
 import { fetchLearningContent } from './services/learningService';
+import { fetchApprovedDestinations } from './services/destinationService';
 import { isSupabaseConfigured } from './lib/supabase';
 import type {
   AppScreen,
@@ -667,6 +668,8 @@ export function App() {
   );
   const [learningLoading, setLearningLoading] = useState<boolean>(() => isSupabaseConfigured());
   const [learningError, setLearningError] = useState<string | null>(null);
+  const [destinationsLoading, setDestinationsLoading] = useState<boolean>(() => isSupabaseConfigured());
+  const [destinationsError, setDestinationsError] = useState<string | null>(null);
 
   const loadLearningContent = useCallback(async () => {
     setLearningLoading(true);
@@ -683,6 +686,24 @@ export function App() {
       void loadLearningContent();
     }
   }, [loadLearningContent]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    let cancelled = false;
+    setDestinationsLoading(true);
+    void fetchApprovedDestinations().then((res) => {
+      if (cancelled) return;
+      if (res.source === 'supabase') {
+        setDestinations(res.destinations);
+        setMapSelectedId((prev) => prev ?? res.destinations[0]?.id ?? null);
+      }
+      setDestinationsError(res.error);
+      setDestinationsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const currentUser = useMemo<UserAccount | null>(() => {
     if (!sessionUserId) return null;
@@ -2409,6 +2430,8 @@ export function App() {
             regionFilter={filterRegion}
             categoryFilter={filterCategory}
             savedOnly={savedOnly}
+            isLoadingDestinations={destinationsLoading}
+            destinationsError={destinationsError}
             onQueryChange={setFilterQuery}
             onRegionChange={setFilterRegion}
             onCategoryChange={setFilterCategory}
@@ -2606,6 +2629,14 @@ export function App() {
                 Become a Contributor
               </button>
             )}
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => handleSelectCategory('admin')}
+              className="hover:text-[#1E3A5F]"
+            >
+              Moderator Sign In
+            </button>
             {isSuperAdmin(currentUser) && (
               <>
                 <span aria-hidden="true">·</span>
