@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Shield, AlertTriangle, CheckCircle2, Phone, Info, Lock } from 'lucide-react';
 import type { Destination, SafetyAlert } from '../types';
 import type { UserAccount } from '../types/rbac';
+import { EmergencyHelpSection } from './EmergencyHelpSection';
 import {
   createEntityId,
   formatDisplayTimestamp,
@@ -603,6 +604,8 @@ export function SafetyView({
           )}
         </div>
       </div>
+
+      <EmergencyHelpSection />
     </section>
   );
 }

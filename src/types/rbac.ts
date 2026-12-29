@@ -59,6 +59,7 @@ export interface UserAccount {
   verifications: VerificationRecords;
   createdAt: string;
   isDemo?: boolean;
+  authProvider?: 'supabase' | 'local_prototype';
   govtDepartment?: string;
   govtJurisdiction?: string;
 }

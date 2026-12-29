@@ -15,7 +15,11 @@ import type {
 import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS } from './data/learning';
 import { fetchLearningContent } from './services/learningService';
 import { fetchApprovedDestinations } from './services/destinationService';
-import { isSupabaseConfigured } from './lib/supabase';
+import {
+  fetchAuthorizedSupabaseAdmin,
+  signOutAdminFromSupabase,
+} from './services/adminAuthService';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import type {
   AppScreen,
   DestinationSubmission,
@@ -79,6 +83,7 @@ import { LearnView } from './components/LearnView';
 import { DestinationDrawer } from './components/DestinationDrawer';
 import { ContributeModal } from './components/ContributeModal';
 import { AuthModal } from './components/AuthModal';
+import { AdminLoginModal } from './components/AdminLoginModal';
 import { VerificationModal } from './components/VerificationModal';
 import { RoleHubModal } from './components/RoleHubModal';
 import { RoleDashboardHeader } from './components/RoleDashboardHeader';
@@ -656,6 +661,8 @@ export function App() {
   const [accounts, setAccounts] = useState<UserAccount[]>(initialState.accounts);
   const [credentials, setCredentials] = useState<PrototypeAuthCredential[]>(initialState.credentials);
   const [sessionUserId, setSessionUserId] = useState<string | null>(initialState.sessionUserId);
+  const [supabaseAdminAccount, setSupabaseAdminAccount] = useState<UserAccount | null>(null);
+  const [adminLoginOpen, setAdminLoginOpen] = useState(false);
   const [submissions, setSubmissions] = useState<DestinationSubmission[]>(initialState.submissions);
   const [reviews, setReviews] = useState<ReviewSubmission[]>(initialState.reviews);
   const [govtRequests, setGovtRequests] = useState<GovtAdminRequest[]>(initialState.govtRequests);
@@ -707,9 +714,12 @@ export function App() {
 
   const currentUser = useMemo<UserAccount | null>(() => {
     if (!sessionUserId) return null;
+    if (supabaseAdminAccount && sessionUserId === supabaseAdminAccount.id) {
+      return supabaseAdminAccount;
+    }
     if (sessionUserId === DEMO_SANDBOX_ADMIN.id) return DEMO_SANDBOX_ADMIN;
     return accounts.find((a) => a.id === sessionUserId) ?? null;
-  }, [accounts, sessionUserId]);
+  }, [accounts, sessionUserId, supabaseAdminAccount]);
 
   const progressKey = currentUser?.id ?? GUEST_PROGRESS_KEY;
   const progress = useMemo(
@@ -787,16 +797,61 @@ export function App() {
     saveKeyOrReport(STORAGE_UI_STATE, { screen, activeRole });
   }, [screen, activeRole]);
 
-  // Clear stale session ID if non-sandbox account no longer exists
+  // Sync authenticated Supabase Admin / Moderator session & verify backend roles on load/auth change
+  useEffect(() => {
+    if (!isSupabaseConfigured() || !supabase) return;
+    let active = true;
+
+    const syncAdminSession = async () => {
+      const res = await fetchAuthorizedSupabaseAdmin();
+      if (!active) return;
+      if (res.ok && res.account) {
+        setSupabaseAdminAccount(res.account);
+        setSessionUserId(res.account.id);
+      } else {
+        setSupabaseAdminAccount((prev) => {
+          if (prev) {
+            setSessionUserId((currId) => (currId === prev.id ? null : currId));
+          }
+          return null;
+        });
+      }
+    };
+
+    void syncAdminSession();
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        setSupabaseAdminAccount((prev) => {
+          if (prev) {
+            setSessionUserId((currId) => (currId === prev.id ? null : currId));
+          }
+          return null;
+        });
+        return;
+      }
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        void syncAdminSession();
+      }
+    });
+
+    return () => {
+      active = false;
+      authSub.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Clear stale session ID if non-sandbox, non-Supabase account no longer exists
   useEffect(() => {
     if (
       sessionUserId &&
       sessionUserId !== DEMO_SANDBOX_ADMIN.id &&
+      sessionUserId !== supabaseAdminAccount?.id &&
       !accounts.some((a) => a.id === sessionUserId)
     ) {
       setSessionUserId(null);
     }
-  }, [sessionUserId, accounts]);
+  }, [sessionUserId, accounts, supabaseAdminAccount]);
 
   // Guard active role if user signs out or permissions change
   useEffect(() => {
@@ -848,9 +903,16 @@ export function App() {
         setScreen('home');
         return;
       }
-      if (parsed.screen === 'dashboard' && !currentUser) {
-        setScreen('home');
-        return;
+      if (parsed.screen === 'dashboard') {
+        if (!currentUser) {
+          setScreen('home');
+          return;
+        }
+        if (parsed.role && !canAccessDashboardRole(currentUser, parsed.role)) {
+          setScreen('home');
+          showNotice('error', 'Access denied: you do not have permission for that workspace.');
+          return;
+        }
       }
       setScreen(parsed.screen);
       if (parsed.role) {
@@ -910,14 +972,9 @@ export function App() {
     if (category === 'admin') {
       if (isAuthorizedAdmin(currentUser)) {
         setActiveRole('admin');
-        navigateScreen('dashboard');
-      } else if (currentUser) {
-        showNotice(
-          'error',
-          'Admin access requires the Demo Moderator Sandbox or an approved Government Admin account. Submit a Government Admin request from Role Hub if applicable.',
-        );
+        navigateScreen('dashboard', 'admin');
       } else {
-        setAuthModal({ open: true, mode: 'login', targetRole: 'admin' });
+        setAdminLoginOpen(true);
       }
       return;
     }
@@ -1160,7 +1217,27 @@ export function App() {
     );
   };
 
+  const handleAdminLoginSuccess = (
+    account: UserAccount,
+    targetRole: Extract<RoleCategory, 'admin' | 'reviewer'>,
+  ) => {
+    setSavedOnly(false);
+    setSupabaseAdminAccount(account);
+    setSessionUserId(account.id);
+    setBannerNotice(null);
+    navigateScreen('dashboard', targetRole);
+    const roleLabel =
+      account.roles.admin === 'super_admin'
+        ? 'Super Admin'
+        : account.roles.admin === 'govt_admin'
+          ? `Government Administrator (${account.govtJurisdiction ?? 'State'})`
+          : 'Moderator / Reviewer';
+    showNotice('success', `Signed in as ${account.name} (${roleLabel}).`);
+  };
+
   const handleLogout = () => {
+    setSupabaseAdminAccount(null);
+    void signOutAdminFromSupabase();
     setSessionUserId(null);
     setActiveRole('traveller');
     setSavedOnly(false);
@@ -2711,6 +2788,12 @@ export function App() {
         onLoginSuccess={handleLoginSuccess}
         onEnterDemoAdminSandbox={handleEnterDemoAdminSandbox}
         onRequestGovtAdmin={handleRequestGovtAdmin}
+      />
+
+      <AdminLoginModal
+        isOpen={adminLoginOpen}
+        onClose={() => setAdminLoginOpen(false)}
+        onAdminLoginSuccess={handleAdminLoginSuccess}
       />
 
       <VerificationModal

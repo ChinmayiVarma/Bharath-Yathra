@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Award, CheckCircle2, RotateCw, ArrowRight, BookOpen, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Award, CheckCircle2, RotateCw, ArrowRight, BookOpen, RotateCcw, Info, X } from 'lucide-react';
 import type { ExplorerProgress, Flashcard, QuizQuestion } from '../types';
 import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS, getExplorerRank } from '../data/learning';
+import { evaluateExplorerBadges, type EvaluatedBadge } from '../data/badges';
+import { useModalBehavior } from '../hooks/useModalBehavior';
 
 interface LearnViewProps {
   progress: ExplorerProgress;
@@ -32,14 +34,34 @@ export function LearnView({
 
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
+  const [topicFilter, setTopicFilter] = useState<string>('All');
+  const [selectedBadge, setSelectedBadge] = useState<EvaluatedBadge | null>(null);
+
+  useModalBehavior(selectedBadge !== null, () => setSelectedBadge(null));
+
+  const availableTopics = useMemo(() => {
+    const topics = new Set<string>();
+    for (const q of questions) {
+      if (q.region) topics.add(q.region);
+    }
+    return ['All', ...Array.from(topics)];
+  }, [questions]);
+
+  const filteredQuestions = useMemo(
+    () =>
+      topicFilter === 'All'
+        ? questions
+        : questions.filter((q) => q.region === topicFilter),
+    [questions, topicFilter],
+  );
 
   useEffect(() => {
-    if (questions.length > 0 && questionIndex >= questions.length) {
+    if (filteredQuestions.length > 0 && questionIndex >= filteredQuestions.length) {
       setQuestionIndex(0);
       setSelectedOption(null);
       setQuizFinished(false);
     }
-  }, [questions.length, questionIndex]);
+  }, [filteredQuestions.length, questionIndex]);
 
   useEffect(() => {
     if (flashcards.length > 0 && cardIndex >= flashcards.length) {
@@ -51,7 +73,7 @@ export function LearnView({
   const rank = getExplorerRank(progress.xp);
   const pct = Math.min(100, Math.round((progress.xp / rank.nextXp) * 100));
 
-  const currentQuestion = questions[questionIndex];
+  const currentQuestion = filteredQuestions[questionIndex];
   const currentCard = flashcards[cardIndex];
   const alreadyMastered = currentQuestion
     ? progress.completedQuizIds.includes(currentQuestion.id) ||
@@ -82,7 +104,7 @@ export function LearnView({
 
   const handleNextQuestion = () => {
     setSelectedOption(null);
-    if (questionIndex + 1 >= questions.length) {
+    if (questionIndex + 1 >= filteredQuestions.length) {
       setQuizFinished(true);
     } else {
       setQuestionIndex((prev) => prev + 1);
@@ -90,6 +112,15 @@ export function LearnView({
   };
 
   const handleRestartQuiz = () => {
+    setQuestionIndex(0);
+    setSelectedOption(null);
+    setSessionAnswered(0);
+    setSessionCorrect(0);
+    setQuizFinished(false);
+  };
+
+  const handleTopicChange = (nextTopic: string) => {
+    setTopicFilter(nextTopic);
     setQuestionIndex(0);
     setSelectedOption(null);
     setSessionAnswered(0);
@@ -112,45 +143,7 @@ export function LearnView({
     setCardIndex((prev) => (prev + 1) % flashcards.length);
   };
 
-  const badges = [
-    {
-      id: 'first-step',
-      title: 'Field Archivist',
-      requirement: 'Bookmark at least 1 destination',
-      unlocked: progress.bookmarks.length >= 1,
-    },
-    {
-      id: 'verifier',
-      title: 'Peer Endorser',
-      requirement: 'Endorse at least 1 catalog entry',
-      unlocked: progress.verifiedIds.length >= 1,
-    },
-    {
-      id: 'safety-sentinel',
-      title: 'Safety Prepared',
-      requirement: 'Run at least 1 preparedness check',
-      unlocked: progress.safetyChecksRun >= 1,
-    },
-    {
-      id: 'heritage-scholar',
-      title: 'Heritage Scholar',
-      requirement: 'Answer 3 unique quiz questions correctly',
-      unlocked: progress.completedQuizIds.length >= 3,
-    },
-    {
-      id: 'contributor',
-      title: 'Atlas Contributor',
-      requirement: 'Submit at least 1 destination for moderation',
-      unlocked: progress.contributionsCount >= 1,
-    },
-    {
-      id: 'linguist',
-      title: 'Cultural Reader',
-      requirement: 'Review 3 unique heritage flashcards',
-      unlocked: progress.reviewedFlashcardIds.length >= 3,
-    },
-  ];
-
+  const badges = useMemo(() => evaluateExplorerBadges(progress), [progress]);
   const unlockedCount = badges.filter((b) => b.unlocked).length;
 
   return (
@@ -194,7 +187,25 @@ export function LearnView({
 
       <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-12">
         <div className="rounded-lg border border-[#E6E0D5] bg-white p-6 sm:p-8 lg:col-span-7">
-          {isLoading && questions.length === 0 ? (
+          {availableTopics.length > 2 && (
+            <div className="mb-5 flex flex-wrap items-center gap-1.5 border-b border-[#E6E0D5] pb-4">
+              {availableTopics.map((topic) => (
+                <button
+                  key={topic}
+                  type="button"
+                  onClick={() => handleTopicChange(topic)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    topicFilter === topic
+                      ? 'bg-[#1E3A5F] text-[#FAF8F4]'
+                      : 'bg-[#F2EFE9] text-[#57534E] hover:text-[#1C1917]'
+                  }`}
+                >
+                  {topic === 'All' ? 'All Topics' : `${topic} India`}
+                </button>
+              ))}
+            </div>
+          )}
+          {isLoading && filteredQuestions.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">Loading Quiz</p>
               <p className="mt-2 text-sm text-[#57534E]">
@@ -248,7 +259,7 @@ export function LearnView({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534E]">
                 <span className="font-mono tabular-nums">
-                  Question {questionIndex + 1} of {questions.length} · {currentQuestion.region} India
+                  Question {questionIndex + 1} of {filteredQuestions.length} · {currentQuestion.region} India
                 </span>
                 <span className="font-mono tabular-nums">
                   {alreadyMastered ? 'XP claimed' : `+${currentQuestion.xp} XP`}
@@ -314,7 +325,7 @@ export function LearnView({
                     onClick={handleNextQuestion}
                     className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#1E3A5F] px-4 py-2 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
                   >
-                    {questionIndex + 1 >= questions.length ? 'View Session Score' : 'Next question'}
+                    {questionIndex + 1 >= filteredQuestions.length ? 'View Session Score' : 'Next question'}
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
@@ -411,7 +422,12 @@ export function LearnView({
 
       <div className="mt-14 border-t border-[#E6E0D5] pt-10">
         <div className="flex items-baseline justify-between">
-          <h2 className="font-serif text-2xl font-medium text-[#1C1917]">Explorer Badges</h2>
+          <div>
+            <h2 className="font-serif text-2xl font-medium text-[#1C1917]">Explorer Badges</h2>
+            <p className="mt-1 text-xs text-[#57534E]">
+              Click Learn More on any badge to see what it means, your exact progress, and how to earn it.
+            </p>
+          </div>
           <span className="font-mono text-xs text-[#57534E] tabular-nums">
             {unlockedCount} of {badges.length} earned
           </span>
@@ -420,24 +436,139 @@ export function LearnView({
           {badges.map((badge) => (
             <div
               key={badge.id}
-              className={`border-b border-[#E6E0D5] pb-5 ${
-                badge.unlocked ? 'opacity-100' : 'opacity-55'
+              className={`flex flex-col justify-between border-b border-[#E6E0D5] pb-5 ${
+                badge.unlocked ? 'opacity-100' : 'opacity-80'
               }`}
             >
-              <div className="flex items-center gap-2">
-                <Award
-                  className={`h-4 w-4 ${badge.unlocked ? 'text-[#1B4D3E]' : 'text-[#78716C]'}`}
-                />
-                <h3 className="font-serif text-lg font-medium text-[#1C1917]">{badge.title}</h3>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Award
+                      className={`h-4 w-4 ${badge.unlocked ? 'text-[#1B4D3E]' : 'text-[#78716C]'}`}
+                    />
+                    <h3 className="font-serif text-lg font-medium text-[#1C1917]">{badge.title}</h3>
+                  </div>
+                  <span
+                    className={`rounded px-2 py-0.5 font-mono text-[10px] font-medium ${
+                      badge.unlocked
+                        ? 'bg-[#1B4D3E]/10 text-[#1B4D3E]'
+                        : 'bg-[#F2EFE9] text-[#57534E]'
+                    }`}
+                  >
+                    {badge.unlocked ? 'Earned' : 'Pending'}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs text-[#57534E]">{badge.shortRequirement}</p>
               </div>
-              <p className="mt-1 text-xs text-[#57534E]">{badge.requirement}</p>
-              <p className="mt-2 font-mono text-[11px] text-[#57534E]">
-                {badge.unlocked ? 'Earned' : 'Locked'}
-              </p>
+
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] text-[#57534E] tabular-nums">
+                  {badge.currentCount} / {badge.targetCount} completed
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBadge(badge)}
+                  className="inline-flex items-center gap-1 rounded border border-[#D6CEBE] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-medium text-[#1E3A5F] transition-colors hover:bg-white"
+                >
+                  <Info className="h-3 w-3" />
+                  Learn More
+                </button>
+              </div>
             </div>
           ))}
         </div>
       </div>
+
+      {selectedBadge && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1917]/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${selectedBadge.title} badge details`}
+          onClick={() => setSelectedBadge(null)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-[#FAF8F4] p-6 text-[#1C1917] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#E6E0D5] pb-4">
+              <div>
+                <p className="text-xs uppercase tracking-[0.12em] text-[#57534E]">
+                  Explorer Badge Guide
+                </p>
+                <h3 className="mt-1 font-serif text-2xl font-medium text-[#1C1917]">
+                  {selectedBadge.title}
+                </h3>
+                {selectedBadge.previousTerm && (
+                  <p className="mt-0.5 text-xs text-[#78716C]">
+                    Previously called &ldquo;{selectedBadge.previousTerm}&rdquo;
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedBadge(null)}
+                aria-label="Close badge details"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-[#57534E] hover:bg-[#F2EFE9]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="rounded-md bg-[#F2EFE9] p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#1C1917]">Your Progress</span>
+                  <span
+                    className={`font-mono font-medium ${
+                      selectedBadge.unlocked ? 'text-[#1B4D3E]' : 'text-[#8A5A18]'
+                    }`}
+                  >
+                    {selectedBadge.unlocked
+                      ? 'Achieved'
+                      : `${selectedBadge.remainingCount} more needed`}
+                  </span>
+                </div>
+                <p className="mt-1 font-mono text-xs text-[#57534E] tabular-nums">
+                  {selectedBadge.currentCount} / {selectedBadge.targetCount} — {selectedBadge.shortRequirement}
+                </p>
+              </div>
+
+              <div>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-[#57534E]">
+                  What it means
+                </h4>
+                <p className="mt-1 text-xs leading-relaxed text-[#292524]">
+                  {selectedBadge.meaning}
+                </p>
+              </div>
+
+              <div>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-[#57534E]">
+                  Why it is useful
+                </h4>
+                <p className="mt-1 text-xs leading-relaxed text-[#292524]">
+                  {selectedBadge.whyUseful}
+                </p>
+              </div>
+
+              <div>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-[#57534E]">
+                  How to earn it
+                </h4>
+                <p className="mt-1 text-xs leading-relaxed text-[#292524]">
+                  {selectedBadge.howToEarn}
+                </p>
+                <p className="mt-1.5 rounded border border-[#E6E0D5] bg-white px-3 py-2 text-xs text-[#57534E]">
+                  <strong>Example:</strong> {selectedBadge.example}
+                </p>
+              </div>
+
+              <p className="text-[11px] text-[#78716C]">{selectedBadge.persistenceNote}</p>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

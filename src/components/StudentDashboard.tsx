@@ -1,6 +1,7 @@
 import { GraduationCap, CheckCircle2, ArrowRight } from 'lucide-react';
 import type { ExplorerProgress, Flashcard, QuizQuestion } from '../types';
 import type { UserAccount, VerificationFlowKind } from '../types/rbac';
+import { evaluateExplorerBadges, getNextAchievement } from '../data/badges';
 import { LearnView } from './LearnView';
 
 interface StudentDashboardProps {
@@ -29,6 +30,9 @@ export function StudentDashboard({
   onReviewFlashcard,
 }: StudentDashboardProps) {
   const isVerified = user.roles.student === 'verified';
+  const badges = evaluateExplorerBadges(progress);
+  const earnedBadges = badges.filter((b) => b.unlocked).length;
+  const nextBadge = getNextAchievement(badges);
 
   return (
     <div>
@@ -95,6 +99,58 @@ export function StudentDashboard({
             </div>
           </div>
         )}
+
+        {/* Clear Student Learning Progress & Batch Status */}
+        <div className="mt-4 rounded-lg border border-[#E6E0D5] bg-white p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="font-serif text-lg font-medium text-[#1C1917]">
+              Your Learning Progress
+            </h3>
+            <span className="text-xs text-[#78716C]">
+              Batch information unavailable
+            </span>
+          </div>
+
+          <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-5">
+            <div className="rounded-md bg-[#FAF8F4] p-3">
+              <dt className="text-[11px] text-[#57534E]">Destinations Saved</dt>
+              <dd className="mt-1 font-mono text-lg font-semibold text-[#1C1917] tabular-nums">
+                {progress.bookmarks.length}
+              </dd>
+            </div>
+            <div className="rounded-md bg-[#FAF8F4] p-3">
+              <dt className="text-[11px] text-[#57534E]">Entries Supported</dt>
+              <dd className="mt-1 font-mono text-lg font-semibold text-[#1C1917] tabular-nums">
+                {progress.verifiedIds.length}
+              </dd>
+            </div>
+            <div className="rounded-md bg-[#FAF8F4] p-3">
+              <dt className="text-[11px] text-[#57534E]">Quizzes Mastered</dt>
+              <dd className="mt-1 font-mono text-lg font-semibold text-[#1C1917] tabular-nums">
+                {progress.completedQuizIds.length}
+              </dd>
+            </div>
+            <div className="rounded-md bg-[#FAF8F4] p-3">
+              <dt className="text-[11px] text-[#57534E]">Flashcards Studied</dt>
+              <dd className="mt-1 font-mono text-lg font-semibold text-[#1C1917] tabular-nums">
+                {progress.reviewedFlashcardIds.length}
+              </dd>
+            </div>
+            <div className="rounded-md bg-[#FAF8F4] p-3">
+              <dt className="text-[11px] text-[#57534E]">Badges Earned</dt>
+              <dd className="mt-1 font-mono text-lg font-semibold text-[#1B4D3E] tabular-nums">
+                {earnedBadges} / {badges.length}
+              </dd>
+            </div>
+          </dl>
+
+          <p className="mt-3 text-xs text-[#57534E]">
+            <strong>Next achievement:</strong>{' '}
+            {nextBadge
+              ? `${nextBadge.title} — ${nextBadge.shortRequirement} (${nextBadge.remainingCount} remaining).`
+              : 'All current Explorer badges earned.'}
+          </p>
+        </div>
       </section>
 
       {/* Reuse existing Gamified LearnView intact */}
