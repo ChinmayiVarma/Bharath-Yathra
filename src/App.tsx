@@ -590,11 +590,57 @@ function getTodayIso(): string {
   return new Date().toISOString().split('T')[0];
 }
 
+const VALID_ROLES: readonly RoleCategory[] = [
+  'student',
+  'traveller',
+  'contributor',
+  'reviewer',
+  'admin',
+];
+
+function buildRouteHash(screen: AppScreen, role: RoleCategory): string {
+  if (screen === 'dashboard') {
+    return `#/dashboard/${role}`;
+  }
+  return `#/${screen}`;
+}
+
+function parseRouteHash(hash: string): { screen: AppScreen; role?: RoleCategory } | null {
+  const cleaned = hash.replace(/^#\/?/, '').trim().toLowerCase();
+  if (!cleaned) return null;
+  const parts = cleaned.split('/').filter(Boolean);
+  const head = parts[0];
+  if (head === 'home' || head === 'explore' || head === 'map' || head === 'safety' || head === 'learn') {
+    return { screen: head };
+  }
+  if (head === 'dashboard') {
+    const maybeRole = parts[1] as RoleCategory | undefined;
+    return {
+      screen: 'dashboard',
+      role: maybeRole && VALID_ROLES.includes(maybeRole) ? maybeRole : undefined,
+    };
+  }
+  return null;
+}
+
 export function App() {
   const [initialState] = useState(() => loadInitialPrototypeState());
 
-  const [screen, setScreen] = useState<AppScreen>(initialState.screen);
-  const [activeRole, setActiveRole] = useState<RoleCategory>(initialState.activeRole);
+  const [screen, setScreen] = useState<AppScreen>(() => {
+    const parsed = typeof window !== 'undefined' ? parseRouteHash(window.location.hash) : null;
+    if (parsed) {
+      if (parsed.screen === 'dashboard' && !initialState.sessionUserId) {
+        return 'home';
+      }
+      return parsed.screen;
+    }
+    return initialState.screen;
+  });
+  const [activeRole, setActiveRole] = useState<RoleCategory>(() => {
+    const parsed = typeof window !== 'undefined' ? parseRouteHash(window.location.hash) : null;
+    if (parsed?.role) return parsed.role;
+    return initialState.activeRole;
+  });
   const [storageWarnings, setStorageWarnings] = useState<string[]>(initialState.warnings);
   const [bannerNotice, setBannerNotice] = useState<{
     tone: 'info' | 'success' | 'error';
@@ -750,10 +796,53 @@ export function App() {
 
   const activeDrawerDestination = destinations.find((d) => d.id === drawerDestId) ?? null;
 
-  const navigateScreen = (next: AppScreen) => {
+  const navigateScreen = (next: AppScreen, nextRole?: RoleCategory) => {
+    const resolvedRole = nextRole ?? activeRole;
+    if (nextRole) {
+      setActiveRole(nextRole);
+    }
     setScreen(next);
+    if (typeof window !== 'undefined') {
+      const targetHash = buildRouteHash(next, resolvedRole);
+      if (window.location.hash !== targetHash) {
+        window.history.pushState({ screen: next, activeRole: resolvedRole }, '', targetHash);
+      }
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const expectedHash = buildRouteHash(screen, activeRole);
+    if (!window.location.hash) {
+      window.history.replaceState({ screen, activeRole }, '', expectedHash);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncFromHistory = () => {
+      const parsed = parseRouteHash(window.location.hash);
+      if (!parsed) {
+        setScreen('home');
+        return;
+      }
+      if (parsed.screen === 'dashboard' && !currentUser) {
+        setScreen('home');
+        return;
+      }
+      setScreen(parsed.screen);
+      if (parsed.role) {
+        setActiveRole(parsed.role);
+      }
+    };
+    window.addEventListener('popstate', syncFromHistory);
+    window.addEventListener('hashchange', syncFromHistory);
+    return () => {
+      window.removeEventListener('popstate', syncFromHistory);
+      window.removeEventListener('hashchange', syncFromHistory);
+    };
+  }, [currentUser]);
 
   const updateCurrentUser = (updater: (user: UserAccount) => UserAccount) => {
     if (!sessionUserId || sessionUserId === DEMO_SANDBOX_ADMIN.id) return;
@@ -2120,7 +2209,8 @@ export function App() {
     setContributeOpen(true);
   };
 
-  const navItems: { id: Exclude<AppScreen, 'home' | 'dashboard'>; label: string }[] = [
+  const navItems: { id: Exclude<AppScreen, 'dashboard'>; label: string }[] = [
+    { id: 'home', label: 'Home' },
     { id: 'explore', label: 'Explore' },
     { id: 'map', label: 'Map' },
     { id: 'safety', label: 'Safety' },
@@ -2212,9 +2302,10 @@ export function App() {
               }
               return;
             }
-            setActiveRole(role);
+            navigateScreen('dashboard', role);
           }}
           onOpenRoleHub={() => setRoleHubOpen(true)}
+          onGoHome={() => navigateScreen('home')}
           onLogout={handleLogout}
         />
       )}
@@ -2305,6 +2396,7 @@ export function App() {
             onToggleBookmark={handleToggleBookmark}
             onOpenMap={() => navigateScreen('map')}
             onOpenLearn={() => navigateScreen('learn')}
+            onGoHome={() => navigateScreen('home')}
           />
         )}
 
@@ -2434,6 +2526,7 @@ export function App() {
                   onToggleBookmark={handleToggleBookmark}
                   onOpenMap={() => navigateScreen('map')}
                   onOpenLearn={() => navigateScreen('learn')}
+                  onGoHome={() => navigateScreen('home')}
                 />
               </div>
             )}

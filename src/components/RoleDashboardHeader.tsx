@@ -1,4 +1,4 @@
-import { Plus, LogOut } from 'lucide-react';
+import { Plus, LogOut, Home } from 'lucide-react';
 import type { RoleCategory, UserAccount } from '../types/rbac';
 import { getUnlockedRoleList } from '../data/rbacSeed';
 
@@ -7,6 +7,7 @@ interface RoleDashboardHeaderProps {
   activeRole: RoleCategory;
   onSwitchRole: (role: RoleCategory) => void;
   onOpenRoleHub: () => void;
+  onGoHome: () => void;
   onLogout: () => void;
 }
 
@@ -15,6 +16,7 @@ export function RoleDashboardHeader({
   activeRole,
   onSwitchRole,
   onOpenRoleHub,
+  onGoHome,
   onLogout,
 }: RoleDashboardHeaderProps) {
   const unlockedRoles = getUnlockedRoleList(user);
@@ -55,6 +57,15 @@ export function RoleDashboardHeader({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={onGoHome}
+            className="inline-flex items-center gap-1 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-1.5 text-xs font-medium text-[#1C1917] transition-colors hover:bg-white whitespace-nowrap shrink-0"
+          >
+            <Home className="h-3.5 w-3.5" />
+            Home
+          </button>
 
           <button
             type="button"

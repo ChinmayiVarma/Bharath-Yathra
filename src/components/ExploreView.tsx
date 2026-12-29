@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Search, Bookmark, ArrowUpRight, MapPin } from 'lucide-react';
+import { Search, Bookmark, ArrowUpRight, MapPin, ArrowLeft } from 'lucide-react';
 import type { Category, Destination, Region } from '../types';
 import { HERO_IMAGE } from '../data/destinations';
 import { DestinationMedia } from './DestinationMedia';
@@ -20,6 +20,7 @@ interface ExploreViewProps {
   onToggleBookmark: (id: string) => void;
   onOpenMap: () => void;
   onOpenLearn: () => void;
+  onGoHome?: () => void;
 }
 
 const REGIONS: ('All' | Region)[] = ['All', 'South', 'North', 'West', 'Northeast', 'East'];
@@ -47,6 +48,7 @@ export function ExploreView({
   onToggleBookmark,
   onOpenMap,
   onOpenLearn,
+  onGoHome,
 }: ExploreViewProps) {
   const totalEndorsements = useMemo(
     () => destinations.reduce((acc, d) => acc + d.verifications, 0),
@@ -80,6 +82,16 @@ export function ExploreView({
         <div className="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12">
           <div className="flex flex-col justify-between lg:col-span-6">
             <div>
+              {onGoHome && (
+                <button
+                  type="button"
+                  onClick={onGoHome}
+                  className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-[#57534E] transition-colors hover:text-[#1E3A5F]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to Homepage
+                </button>
+              )}
               <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">
                 Sample Heritage Catalog · Prototype
               </p>
