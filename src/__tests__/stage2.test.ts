@@ -2,14 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlertModerationHistoryEntry } from '../types';
 import type { ReviewModerationHistoryEntry, UserAccount } from '../types/rbac';
 import {
+  canAccessDashboardRole,
   canEditSubmission,
   canManageFieldNote,
   canModerateOwnSubmission,
   canModerateReview,
+  canSubmitDestination,
   canTransitionAlertStatus,
   canTransitionReviewStatus,
   canTransitionSubmissionStatus,
   isAlertPubliclyVisible,
+  isAuthorizedAdmin,
+  isKycVerifiedContributor,
+  isRegisteredContributor,
   validateAlertExpiry,
   validatePhotoFile,
 } from '../utils/permissions';
@@ -344,5 +349,118 @@ describe('Stage 2 — Persistence Failure Handling', () => {
     expect(res.failedKeys).toEqual(['fail_key']);
     expect(res.error).toContain('Partial save occurred (1/2 keys written)');
     expect(store.has('ok_key')).toBe(true);
+  });
+});
+
+describe('Two-Tier Contributor Model — Registered vs Verified Contributor', () => {
+  it('allows email-verified Registered Contributors to submit destinations without KYC, phone, or face auth', () => {
+    const tier1User = makeUser({
+      id: 'tier1-user',
+      authProvider: 'supabase',
+      isDemo: false,
+      verifications: {
+        emailVerified: true,
+        phoneVerified: false,
+        studentInstitutionalVerified: false,
+        identityVerified: false,
+        faceAuthVerified: false,
+        visitEvidenceCount: 0,
+      },
+    });
+
+    expect(isRegisteredContributor(tier1User)).toBe(true);
+    expect(canSubmitDestination(tier1User)).toBe(true);
+    expect(canAccessDashboardRole(tier1User, 'contributor')).toBe(true);
+    expect(isKycVerifiedContributor(tier1User, null)).toBe(false);
+    expect(isAuthorizedAdmin(tier1User)).toBe(false);
+    expect(canModerateReview(tier1User, 'Andhra Pradesh')).toBe(false);
+  });
+
+  it('blocks unverified users and demo accounts from submitting destinations', () => {
+    const unverified = makeUser({
+      id: 'unverified-user',
+      authProvider: 'supabase',
+      verifications: {
+        emailVerified: false,
+        phoneVerified: false,
+        studentInstitutionalVerified: false,
+        identityVerified: false,
+        faceAuthVerified: false,
+        visitEvidenceCount: 0,
+      },
+    });
+    expect(canSubmitDestination(null)).toBe(false);
+    expect(canSubmitDestination(unverified)).toBe(false);
+    expect(canAccessDashboardRole(unverified, 'contributor')).toBe(false);
+
+    const demoUser = makeUser({
+      id: 'demo-otp-test',
+      authProvider: 'local_prototype',
+      isDemo: true,
+      verifications: {
+        emailVerified: false,
+        demoOtpAcceptedAt: '2027-01-01T00:00:00Z',
+        phoneVerified: true,
+        studentInstitutionalVerified: false,
+        identityVerified: true,
+        faceAuthVerified: true,
+        visitEvidenceCount: 0,
+      },
+    });
+    expect(canSubmitDestination(demoUser)).toBe(false);
+    expect(canAccessDashboardRole(demoUser, 'contributor')).toBe(false);
+    expect(isKycVerifiedContributor(demoUser, { status: 'verified', provider: 'digio', providerReferenceId: 'ref', verifiedAt: '2027-01-01', bonusAwarded: false })).toBe(false);
+  });
+
+  it('grants Tier-2 Verified Contributor status only after backend-confirmed KYC and never from simulated flags', () => {
+    const simulatedOnly = makeUser({
+      id: 'sim-flags',
+      authProvider: 'supabase',
+      verifications: {
+        emailVerified: true,
+        phoneVerified: true,
+        studentInstitutionalVerified: false,
+        identityVerified: true,
+        faceAuthVerified: true,
+        visitEvidenceCount: 0,
+      },
+    });
+
+    expect(
+      isKycVerifiedContributor(simulatedOnly, {
+        status: 'not_started',
+        provider: null,
+        providerReferenceId: null,
+        verifiedAt: null,
+        bonusAwarded: false,
+      }),
+    ).toBe(false);
+    expect(
+      isKycVerifiedContributor(simulatedOnly, {
+        status: 'pending',
+        provider: 'digio',
+        providerReferenceId: 'ref-1',
+        verifiedAt: null,
+        bonusAwarded: false,
+      }),
+    ).toBe(false);
+    expect(
+      isKycVerifiedContributor(simulatedOnly, {
+        status: 'failed',
+        provider: 'digio',
+        providerReferenceId: 'ref-1',
+        verifiedAt: null,
+        bonusAwarded: false,
+      }),
+    ).toBe(false);
+    expect(
+      isKycVerifiedContributor(simulatedOnly, {
+        status: 'verified',
+        provider: 'digio',
+        providerReferenceId: 'ref-1',
+        verifiedAt: '2027-01-01T00:00:00Z',
+        bonusAwarded: true,
+      }),
+    ).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import type { Destination } from '../types';
-import type { RoleCategory, SubmissionStatus, UserAccount } from '../types/rbac';
+import type { ContributorKycStatus, RoleCategory, SubmissionStatus, UserAccount } from '../types/rbac';
 
 /**
  * Frontend UI & handler permission helpers.
@@ -279,15 +279,31 @@ export function isSuperAdmin(user: UserAccount | null): boolean {
   return Boolean(user && user.roles.admin === 'super_admin');
 }
 
-export function canSubmitDestination(user: UserAccount | null): boolean {
+/**
+ * Tier 1 – Registered Contributor:
+ * Requires an authenticated, non-demo account with verified email.
+ * Does NOT require phone verification, identity verification, face auth, or KYC.
+ */
+export function isRegisteredContributor(user: UserAccount | null): boolean {
   if (!user || isSimulatedDemoAccount(user)) return false;
-  return (
-    user.roles.contributor === true &&
-    user.verifications.emailVerified &&
-    user.verifications.phoneVerified &&
-    user.verifications.identityVerified &&
-    user.verifications.faceAuthVerified
-  );
+  return Boolean(user.verifications.emailVerified);
+}
+
+/**
+ * Tier 2 – Verified Contributor:
+ * Requires Tier-1 eligibility AND genuine backend-confirmed KYC (`status === 'verified'`).
+ * Never trusts simulated frontend identity/face-auth flags.
+ */
+export function isKycVerifiedContributor(
+  user: UserAccount | null,
+  kycStatus?: ContributorKycStatus | null,
+): boolean {
+  if (!isRegisteredContributor(user)) return false;
+  return kycStatus?.status === 'verified';
+}
+
+export function canSubmitDestination(user: UserAccount | null): boolean {
+  return isRegisteredContributor(user);
 }
 
 export function canSubmitAlert(user: UserAccount | null): boolean {
@@ -330,7 +346,7 @@ export function canAccessDashboardRole(user: UserAccount | null, role: RoleCateg
     case 'student':
       return user.roles.student !== 'none';
     case 'contributor':
-      return user.roles.contributor === true;
+      return isRegisteredContributor(user);
     case 'reviewer':
       return user.roles.reviewer !== 'none';
     case 'admin':

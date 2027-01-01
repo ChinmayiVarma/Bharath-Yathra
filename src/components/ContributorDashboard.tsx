@@ -12,7 +12,9 @@ import {
   formatDisplayTimestamp,
   hasDuplicateDestination,
   INDIAN_STATES_AND_UTS,
+  isKycVerifiedContributor,
   isMeaningfulText,
+  isSimulatedDemoAccount,
   normalizeIndianState,
   nowIso,
   validateIndianCoordinates,
@@ -125,7 +127,9 @@ export function ContributorDashboard({
     });
   };
 
-  const isVerifiedContributor = canSubmitDestination(user);
+  const isRegisteredContributor = canSubmitDestination(user);
+  const isKycVerified = isKycVerifiedContributor(user, creditsState?.kycStatus);
+  const isDemoAccount = isSimulatedDemoAccount(user);
   const mySubmissions = submissions.filter((s) => s.submittedById === user.id);
 
   const resetForm = () => {
@@ -183,8 +187,8 @@ export function ContributorDashboard({
   };
 
   const validateForm = (): { ok: boolean; parsedLat?: number; parsedLon?: number } => {
-    if (!isVerifiedContributor) {
-      setError('Complete all contributor verification requirements before submitting.');
+    if (!isRegisteredContributor) {
+      setError('Email verification is required to submit destinations as a Tier-1 Registered Contributor.');
       return { ok: false };
     }
     if (name.trim().length < 3) {
@@ -332,44 +336,21 @@ export function ContributorDashboard({
     setSubmittedSuccess('Submitted with status “Pending Review”. Content approval is separate from safety verification.');
   };
 
-  if (!isVerifiedContributor) {
+  if (!isRegisteredContributor) {
     return (
       <section className="mx-auto max-w-4xl px-6 py-12 sm:px-8">
         <div className="rounded-lg border border-[#E6E0D5] bg-white p-8">
           <p className="text-xs uppercase tracking-[0.14em] text-[#8A5A18]">
-            Verification Required · Auto-Unlocks Role
+            {isDemoAccount ? 'Simulated Demo Account' : 'Email Verification Required'}
           </p>
           <h1 className="mt-2 font-serif text-3xl font-medium text-[#1C1917]">
-            Destination Contributor Access
+            Registered Contributor Access
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-[#57534E]">
-            Complete simulated email, phone, identity, and face-auth verification to unlock
-            Contributor access automatically. Every destination submission still passes through
-            admin moderation before publication.
+            {isDemoAccount
+              ? 'Simulated Demo OTP accounts are local prototype sessions and cannot submit destinations. Sign in with a real email-verified account to become a Tier-1 Registered Contributor.'
+              : 'Verify your email address via real Supabase authentication to submit destination entries as a Tier-1 Registered Contributor. Identity KYC is optional and never required for Tier-1 submissions.'}
           </p>
-
-          <ul className="mt-6 space-y-2 border-y border-[#E6E0D5] py-5 text-sm">
-            <li className={user.verifications.emailVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-              {user.verifications.emailVerified ? '✓' : '○'} Simulated email check
-            </li>
-            <li className={user.verifications.phoneVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-              {user.verifications.phoneVerified ? '✓' : '○'} Simulated phone check
-            </li>
-            <li className={user.verifications.identityVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-              {user.verifications.identityVerified ? '✓' : '○'} Simulated identity check
-            </li>
-            <li className={user.verifications.faceAuthVerified ? 'text-[#1B4D3E]' : 'text-[#57534E]'}>
-              {user.verifications.faceAuthVerified ? '✓' : '○'} Simulated UIDAI Face Auth pathway
-            </li>
-          </ul>
-
-          <button
-            type="button"
-            onClick={() => onStartVerification('contributor_face_auth')}
-            className="mt-6 rounded-md bg-[#1E3A5F] px-5 py-2.5 text-sm font-medium text-[#FAF8F4] hover:bg-[#152B47]"
-          >
-            Start Simulated Contributor Verification
-          </button>
         </div>
       </section>
     );
@@ -380,11 +361,23 @@ export function ContributorDashboard({
       <div className="border-b border-[#E6E0D5] pb-6">
         <div className="flex flex-wrap items-center gap-2 text-xs text-[#1B4D3E]">
           <CheckCircle2 className="h-4 w-4" />
-          <span className="font-medium">Verified Destination Contributor (Simulated)</span>
-          <span aria-hidden="true" className="text-[#A8A29E]">·</span>
-          <span className="font-mono text-[#57534E]">
-            Ref: {user.verifications.faceAuthRef ?? 'SIM-VERIFIED'}
-          </span>
+          {isKycVerified ? (
+            <>
+              <span className="font-medium">Tier 2 · Verified Contributor (KYC Confirmed)</span>
+              <span aria-hidden="true" className="text-[#A8A29E]">·</span>
+              <span className="font-mono text-[#57534E]">
+                Ref: {creditsState?.kycStatus.providerReferenceId ?? 'Recorded'}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="font-medium">Tier 1 · Registered Contributor (Email Verified)</span>
+              <span aria-hidden="true" className="text-[#A8A29E]">·</span>
+              <span className="text-[#57534E]">
+                Optional KYC not required for submitting destinations
+              </span>
+            </>
+          )}
         </div>
         <h1 className="mt-2 font-serif text-3xl font-medium text-[#1C1917] sm:text-4xl">
           Contributor Dashboard

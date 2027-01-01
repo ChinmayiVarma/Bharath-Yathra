@@ -765,6 +765,13 @@ export function App() {
         transactions: [],
         quizClaims: [],
         submissions: [],
+        kycStatus: {
+          status: 'not_started',
+          provider: null,
+          providerReferenceId: null,
+          verifiedAt: null,
+          bonusAwarded: false,
+        },
         error: null,
       }));
       setAdminCreditSubmissions([]);
@@ -1235,7 +1242,18 @@ export function App() {
     }
 
     if (category === 'contributor') {
-      setVerificationFlow('contributor_face_auth');
+      if (isSimulatedDemoAccount(currentUser)) {
+        showNotice(
+          'error',
+          'Simulated demo accounts cannot access Contributor submissions. Sign in with a real email-verified account.',
+        );
+        return;
+      }
+      showNotice(
+        'info',
+        'Verify your email address to unlock Tier-1 Registered Contributor submissions.',
+      );
+      setAuthModal({ open: true, mode: 'signup', targetRole: 'contributor' });
       return;
     }
 
@@ -2583,15 +2601,16 @@ export function App() {
       setAuthModal({ open: true, mode: 'signup', targetRole: 'contributor' });
       showNotice(
         'info',
-        'Create an account and complete Contributor verification before submitting a destination.',
+        'Create an account and verify your email to submit a destination as a Registered Contributor.',
       );
       return;
     }
     if (!canSubmitDestination(currentUser)) {
-      setVerificationFlow('contributor_face_auth');
       showNotice(
-        'info',
-        'Complete simulated Contributor identity verification to unlock destination submissions.',
+        'error',
+        isSimulatedDemoAccount(currentUser)
+          ? 'Simulated demo accounts cannot submit destinations. Sign in with a real email-verified account.'
+          : 'Verify your email address to submit destinations as a Tier-1 Registered Contributor.',
       );
       return;
     }
