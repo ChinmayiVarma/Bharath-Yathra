@@ -85,7 +85,6 @@ export function AuthModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
-  const [useDemoOtp, setUseDemoOtp] = useState(false);
   const [govtSuccess, setGovtSuccess] = useState(false);
   const demoOtpEnabled = isDemoOtpAllowed();
 
@@ -100,7 +99,6 @@ export function AuthModal({
       setStep('form');
       setError('');
       setStatusMessage('');
-      setUseDemoOtp(false);
       setGovtSuccess(false);
       setOtp('');
       setLoading(false);
@@ -147,7 +145,7 @@ export function AuthModal({
       return setError('Please enter a valid email address.');
     }
 
-    if (demoOtpEnabled && useDemoOtp) {
+    if (demoOtpEnabled) {
       setOtp('');
       setStep('otp');
       setStatusMessage(
@@ -189,15 +187,8 @@ export function AuthModal({
   };
 
   const handleResendOtp = async () => {
+    if (demoOtpEnabled) return;
     const cleanEmail = email.trim().toLowerCase();
-    if (demoOtpEnabled && useDemoOtp) {
-      setOtp('');
-      setStep('otp');
-      setStatusMessage(
-        `Simulated Demo OTP mode active for ${cleanEmail}. Enter demo code ${DEMO_EMAIL_OTP} below (prototype simulation only — not real email verification).`,
-      );
-      return;
-    }
 
     const activeCooldown = getOtpCooldownRemaining(cleanEmail);
     if (activeCooldown > 0 || resendCooldown > 0 || loading) {
@@ -234,20 +225,19 @@ export function AuthModal({
     setError('');
     setLoading(true);
 
-    const res =
-      demoOtpEnabled && useDemoOtp
-        ? await signInWithDemoOtp({
-            email: email.trim().toLowerCase(),
-            otp,
-            fullName: mode === 'signup' ? name.trim() : undefined,
-            age: mode === 'signup' && age ? Number.parseInt(age, 10) : undefined,
-            phone: mode === 'signup' && phone.trim() ? phone.trim() : undefined,
-          })
-        : await verifyPublicEmailOtp({
-            email: email.trim().toLowerCase(),
-            token: otp,
-            fallbackName: mode === 'signup' ? name.trim() : undefined,
-          });
+    const res = demoOtpEnabled
+      ? await signInWithDemoOtp({
+          email: email.trim().toLowerCase(),
+          otp,
+          fullName: mode === 'signup' ? name.trim() : undefined,
+          age: mode === 'signup' && age ? Number.parseInt(age, 10) : undefined,
+          phone: mode === 'signup' && phone.trim() ? phone.trim() : undefined,
+        })
+      : await verifyPublicEmailOtp({
+          email: email.trim().toLowerCase(),
+          token: otp,
+          fallbackName: mode === 'signup' ? name.trim() : undefined,
+        });
     setLoading(false);
 
     if (!res.ok || !res.account) {
@@ -333,29 +323,18 @@ export function AuthModal({
           </p>
         </div>
 
-        {demoOtpEnabled && mode !== 'govt_request' && step === 'form' && (
+        {demoOtpEnabled && mode !== 'govt_request' && (
           <div className="mt-3 rounded-md border border-[#8A5A18]/30 bg-[#8A5A18]/8 p-3 text-xs text-[#292524]">
-            <label className="flex cursor-pointer items-start gap-2">
-              <input
-                type="checkbox"
-                checked={useDemoOtp}
-                onChange={(e) => {
-                  setUseDemoOtp(e.target.checked);
-                  setError('');
-                  setStatusMessage('');
-                }}
-                className="mt-0.5"
-              />
-              <span>
-                <strong className="text-[#8A5A18]">
-                  Simulated Demo OTP Mode (Staging Preview Only)
-                </strong>
-                <span className="mt-0.5 block text-[11px] text-[#57534E]">
-                  Works without Gmail delivery using code <code>{DEMO_EMAIL_OTP}</code>. Not real
-                  email verification; blocks contributions, Yathra Credits, and admin access.
-                </span>
+            <p>
+              <strong className="text-[#8A5A18]">
+                Simulated Demo OTP Mode (Staging Preview Only)
+              </strong>
+              <span className="mt-0.5 block text-[11px] text-[#57534E]">
+                Real email OTP sending is disabled in staging. Use demo code{' '}
+                <code>{DEMO_EMAIL_OTP}</code> (works without Gmail delivery). Not real email
+                verification; blocks contributions, Yathra Credits, and admin access.
               </span>
-            </label>
+            </p>
           </div>
         )}
 
@@ -502,7 +481,7 @@ export function AuthModal({
               className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] disabled:opacity-60"
             >
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-              Send Email Verification OTP
+              {demoOtpEnabled ? 'Continue with Simulated Demo OTP' : 'Send Email Verification OTP'}
             </button>
           </form>
         )}
@@ -510,9 +489,20 @@ export function AuthModal({
         {(mode === 'login' || mode === 'signup') && step === 'otp' && (
           <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
             <p className="text-xs leading-relaxed text-[#57534E]">
-              Enter the 6-digit verification code for <strong>{email.trim().toLowerCase()}</strong>.
-              If your email contains a confirmation link instead of a 6-digit code, click the link
-              to verify and sign in automatically.
+              {demoOtpEnabled ? (
+                <>
+                  Enter the simulated demo code <strong>{DEMO_EMAIL_OTP}</strong> for{' '}
+                  <strong>{email.trim().toLowerCase()}</strong> (staging demonstration only — not
+                  real email verification).
+                </>
+              ) : (
+                <>
+                  Enter the 6-digit verification code for{' '}
+                  <strong>{email.trim().toLowerCase()}</strong>. If your email contains a
+                  confirmation link instead of a 6-digit code, click the link to verify and sign
+                  in automatically.
+                </>
+              )}
             </p>
             <label className="block text-sm">
               <span className="font-medium text-[#1C1917]">6-Digit Verification Code</span>
@@ -550,14 +540,16 @@ export function AuthModal({
               >
                 Change email
               </button>
-              <button
-                type="button"
-                disabled={resendCooldown > 0 || loading}
-                onClick={handleResendOtp}
-                className="font-medium text-[#1E3A5F] hover:underline disabled:cursor-not-allowed disabled:text-[#A8A29E]"
-              >
-                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
-              </button>
+              {!demoOtpEnabled && (
+                <button
+                  type="button"
+                  disabled={resendCooldown > 0 || loading}
+                  onClick={handleResendOtp}
+                  className="font-medium text-[#1E3A5F] hover:underline disabled:cursor-not-allowed disabled:text-[#A8A29E]"
+                >
+                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                </button>
+              )}
             </div>
           </form>
         )}

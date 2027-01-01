@@ -73,4 +73,60 @@ describe('learningService (src/services/learningService.ts)', () => {
       destinationId: 2,
     });
   });
+
+  it('falls back to local quiz questions and flashcards when Supabase tables are empty or error', async () => {
+    const order = vi.fn().mockResolvedValue({ data: [], error: null });
+    const select = vi.fn((cols?: string) => {
+      if (cols === 'id, name, state') {
+        return Promise.resolve({ data: [], error: null });
+      }
+      return { order };
+    });
+    const from = vi.fn(() => ({ select }));
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: { from },
+    }));
+    vi.resetModules();
+
+    const { fetchLearningContent } = await import('../services/learningService');
+    const result = await fetchLearningContent();
+
+    expect(result.source).toBe('fallback');
+    expect(result.error).toBeNull();
+    expect(result.questions.length).toBeGreaterThan(0);
+    expect(result.flashcards.length).toBeGreaterThan(0);
+  });
+
+  it('falls back to local quiz questions and flashcards when Supabase query errors and never selects answer columns', async () => {
+    const selectedColumns: string[] = [];
+    const order = vi.fn().mockResolvedValue({ data: null, error: { message: '401 Unauthorized' } });
+    const select = vi.fn((cols: string) => {
+      selectedColumns.push(cols);
+      if (cols === 'id, name, state') {
+        return Promise.resolve({ data: [], error: null });
+      }
+      return { order };
+    });
+    const from = vi.fn(() => ({ select }));
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: { from },
+    }));
+    vi.resetModules();
+
+    const { fetchLearningContent } = await import('../services/learningService');
+    const result = await fetchLearningContent();
+
+    expect(result.source).toBe('fallback');
+    expect(result.error).toBeNull();
+    expect(result.questions.length).toBeGreaterThan(0);
+    expect(result.flashcards.length).toBeGreaterThan(0);
+    for (const cols of selectedColumns) {
+      expect(cols).not.toContain('correct_option');
+      expect(cols).not.toContain('explanation');
+    }
+  });
 });

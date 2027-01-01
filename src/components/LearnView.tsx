@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, CheckCircle2, RotateCw, ArrowRight, BookOpen, RotateCcw, Info, X, Coins } from 'lucide-react';
+import { Award, CheckCircle2, RotateCw, ArrowLeft, ArrowRight, BookOpen, RotateCcw, Info, X, Coins } from 'lucide-react';
 import type { ExplorerProgress, Flashcard, QuizQuestion } from '../types';
 import type { QuizCreditSubmitResult, UserCreditsState } from '../services/creditsService';
 import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS, getExplorerRank } from '../data/learning';
@@ -188,6 +188,12 @@ export function LearnView({
     if (nextFlipped) {
       onReviewFlashcard(currentCard.id, currentCard.xp ?? 10);
     }
+  };
+
+  const handlePrevCard = () => {
+    if (flashcards.length === 0) return;
+    setFlipped(false);
+    setCardIndex((prev) => (prev - 1 + flashcards.length) % flashcards.length);
   };
 
   const handleNextCard = () => {
@@ -529,15 +535,26 @@ export function LearnView({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleNextCard}
-            disabled={flashcards.length === 0}
-            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-4 py-2 text-sm font-medium text-[#1C1917] hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Next term
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={handlePrevCard}
+              disabled={flashcards.length === 0}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm font-medium text-[#1C1917] hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Previous
+            </button>
+            <button
+              type="button"
+              onClick={handleNextCard}
+              disabled={flashcards.length === 0}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-sm font-medium text-[#1C1917] hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Next term
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
 

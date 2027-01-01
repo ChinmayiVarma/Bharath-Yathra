@@ -144,21 +144,12 @@ export async function fetchLearningContent(): Promise<LearningDataResult> {
       supabase.from('destinations').select('id, name, state'),
     ]);
 
-    if (quizRes.error) {
+    if (quizRes.error || flashcardRes.error) {
       return {
-        questions: [],
-        flashcards: [],
-        source: 'supabase',
-        error: `Failed to load quiz questions: ${quizRes.error.message}`,
-      };
-    }
-
-    if (flashcardRes.error) {
-      return {
-        questions: [],
-        flashcards: [],
-        source: 'supabase',
-        error: `Failed to load flashcards: ${flashcardRes.error.message}`,
+        questions: QUIZ_QUESTIONS,
+        flashcards: HERITAGE_FLASHCARDS,
+        source: 'fallback',
+        error: null,
       };
     }
 
@@ -171,26 +162,28 @@ export async function fetchLearningContent(): Promise<LearningDataResult> {
       }
     }
 
-    const questions = (quizRes.data ?? []).map((row) =>
+    const dbQuestions = (quizRes.data ?? []).map((row) =>
       mapQuizQuestionRow(row as DbQuizQuestionRow, destById.get(row.destination_id)?.state),
     );
-    const flashcards = (flashcardRes.data ?? []).map((row) =>
+    const dbFlashcards = (flashcardRes.data ?? []).map((row) =>
       mapFlashcardRow(row as DbFlashcardRow, destById.get(row.destination_id)?.name),
     );
+
+    const questions = dbQuestions.length > 0 ? dbQuestions : QUIZ_QUESTIONS;
+    const flashcards = dbFlashcards.length > 0 ? dbFlashcards : HERITAGE_FLASHCARDS;
 
     return {
       questions,
       flashcards,
-      source: 'supabase',
+      source: dbQuestions.length > 0 && dbFlashcards.length > 0 ? 'supabase' : 'fallback',
       error: null,
     };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected error loading learning content.';
+  } catch {
     return {
-      questions: [],
-      flashcards: [],
-      source: 'supabase',
-      error: message,
+      questions: QUIZ_QUESTIONS,
+      flashcards: HERITAGE_FLASHCARDS,
+      source: 'fallback',
+      error: null,
     };
   }
 }

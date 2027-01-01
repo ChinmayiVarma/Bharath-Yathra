@@ -214,14 +214,32 @@ export async function fetchApprovedDestinations(): Promise<DestinationsFetchResu
 
     if (!data || data.length === 0) {
       return {
-        destinations: [],
-        source: 'supabase',
+        destinations: INITIAL_DESTINATIONS,
+        source: 'fallback',
         error: null,
       };
     }
 
+    const mapped = (data as DbDestinationRow[]).map((row) => {
+      const dest = mapDestinationRow(row);
+      if (!hasValidCoordinates(dest.coordinates.lat, dest.coordinates.lon)) {
+        const seedMatch = INITIAL_DESTINATIONS.find((s) => s.id === dest.id);
+        if (seedMatch) {
+          return { ...dest, coordinates: seedMatch.coordinates };
+        }
+      }
+      return dest;
+    });
+
+    const existingIds = new Set(mapped.map((d) => d.id));
+    for (const seed of INITIAL_DESTINATIONS) {
+      if (!existingIds.has(seed.id)) {
+        mapped.push(seed);
+      }
+    }
+
     return {
-      destinations: (data as DbDestinationRow[]).map(mapDestinationRow),
+      destinations: mapped,
       source: 'supabase',
       error: null,
     };

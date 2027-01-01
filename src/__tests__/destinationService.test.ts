@@ -83,5 +83,67 @@ describe('destinationService (src/services/destinationService.ts)', () => {
     expect(result.source).toBe('fallback');
     expect(result.error).toBeNull();
     expect(result.destinations).toEqual(INITIAL_DESTINATIONS);
+    expect(result.destinations).toHaveLength(8);
+  });
+
+  it('restores all eight heritage destinations with valid coordinates when Supabase returns empty or partial rows', async () => {
+    const partialRows = [
+      {
+        id: 1,
+        name: 'Gandikota',
+        state: 'Andhra Pradesh',
+        district: 'YSR Kadapa',
+        category: null,
+        terrain: null,
+        description: null,
+        history: null,
+        latitude: null,
+        longitude: null,
+        nearest_transit: null,
+        image_url: null,
+        verification_status: 'sample',
+        safety_status: null,
+      },
+    ];
+    const order = vi.fn().mockResolvedValue({ data: partialRows, error: null });
+    const inFn = vi.fn(() => ({ order }));
+    const select = vi.fn(() => ({ in: inFn }));
+    const from = vi.fn(() => ({ select }));
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: { from },
+    }));
+    vi.resetModules();
+
+    const { fetchApprovedDestinations } = await import('../services/destinationService');
+    const result = await fetchApprovedDestinations();
+
+    expect(result.error).toBeNull();
+    expect(result.destinations).toHaveLength(8);
+    expect(result.destinations.map((d) => d.id)).toEqual(
+      expect.arrayContaining([
+        'gandikota-gorge',
+        'chand-baori',
+        'ziro-valley',
+        'lepakshi-temple',
+        'lonar-crater',
+        'dhanushkodi',
+        'majuli-island',
+        'badami-caves',
+      ]),
+    );
+    for (const dest of result.destinations) {
+      expect(toLngLat(dest)).not.toBeNull();
+    }
+
+    // Also verify empty Supabase response falls back to all 8 heritage destinations
+    order.mockResolvedValueOnce({ data: [], error: null });
+    const emptyResult = await fetchApprovedDestinations();
+    expect(emptyResult.source).toBe('fallback');
+    expect(emptyResult.destinations).toHaveLength(8);
+    for (const dest of emptyResult.destinations) {
+      expect(toLngLat(dest)).not.toBeNull();
+    }
   });
 });
