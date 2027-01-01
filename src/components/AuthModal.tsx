@@ -172,7 +172,13 @@ export function AuthModal({
             'Your password was verified, but loading your profile failed. Retry below or sign out.',
           );
         }
-        return setError(res.error ?? 'Invalid email or password.');
+        const errMsg = res.error ?? 'Invalid email or password.';
+        if (demoOtpEnabled && errMsg === 'Invalid email or password.') {
+          return setError(
+            'Invalid email or password. Note: accounts created with Simulated Demo OTP are local-only and do not save passwords to Supabase — use "Sign in with Simulated Demo OTP" below.',
+          );
+        }
+        return setError(errMsg);
       }
 
       setLoginHydrationPending(false);
@@ -368,6 +374,12 @@ export function AuthModal({
         });
         if (!simCheck.ok || !simCheck.account) {
           return setError(simCheck.error ?? 'Invalid simulated verification code.');
+        }
+        if (mode === 'login') {
+          setPassword('');
+          onAuthSuccess(simCheck.account, false, targetRole);
+          onClose();
+          return;
         }
         setVerifiedSignupEmail(cleanEmail);
         setStep('password');
@@ -647,6 +659,29 @@ export function AuthModal({
               Sign In
             </button>
 
+            {demoOtpEnabled && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  setError('');
+                  const cleanEmail = email.trim().toLowerCase();
+                  if (!isValidEmail(cleanEmail)) {
+                    return setError('Please enter your email address above first.');
+                  }
+                  setOtp('');
+                  setStep('otp');
+                  setStatusMessage(
+                    `Simulated Demo OTP mode active for ${cleanEmail}. Enter demo code ${DEMO_EMAIL_OTP} below (prototype simulation only — not real email verification).`,
+                  );
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-md border border-[#8A5A18]/40 bg-[#8A5A18]/8 px-4 py-2 text-xs font-medium text-[#8A5A18] transition-colors hover:bg-[#8A5A18]/15 disabled:opacity-60"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                Sign in with Simulated Demo OTP (Staging Preview)
+              </button>
+            )}
+
             {loginHydrationPending && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#8A5A18]/30 bg-[#8A5A18]/8 p-3 text-xs">
                 <button
@@ -777,12 +812,13 @@ export function AuthModal({
           </form>
         )}
 
-        {mode === 'signup' && step === 'otp' && (
+        {mode !== 'govt_request' && step === 'otp' && (
           <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
             <p className="text-xs leading-relaxed text-[#57534E]">
               {demoOtpEnabled ? (
                 <>
-                  Step 1 of 2 — Enter the simulated demo code <strong>{DEMO_EMAIL_OTP}</strong> for{' '}
+                  {mode === 'signup' ? 'Step 1 of 2 — ' : ''}Enter the simulated demo code{' '}
+                  <strong>{DEMO_EMAIL_OTP}</strong> for{' '}
                   <strong>{email.trim().toLowerCase()}</strong> (staging demonstration only — not
                   real email verification).
                 </>
