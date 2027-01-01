@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import { X, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import type { RoleCategory, UserAccount } from '../types/rbac';
-import { isValidEmail, isValidPhone } from '../services/verificationService';
-import { sendPublicEmailOtp, verifyPublicEmailOtp } from '../services/publicAuthService';
+import { DEMO_EMAIL_OTP, isValidEmail, isValidPhone } from '../services/verificationService';
+import {
+  isDemoOtpAllowed,
+  sendPublicEmailOtp,
+  signInWithDemoOtp,
+  verifyPublicEmailOtp,
+} from '../services/publicAuthService';
 import { INDIAN_STATES_AND_UTS, normalizeIndianState } from '../utils/permissions';
 import { useModalBehavior } from '../hooks/useModalBehavior';
 
@@ -80,7 +85,9 @@ export function AuthModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+  const [useDemoOtp, setUseDemoOtp] = useState(false);
   const [govtSuccess, setGovtSuccess] = useState(false);
+  const demoOtpEnabled = isDemoOtpAllowed();
 
   // Govt admin request fields
   const [department, setDepartment] = useState('');
@@ -93,6 +100,7 @@ export function AuthModal({
       setStep('form');
       setError('');
       setStatusMessage('');
+      setUseDemoOtp(false);
       setGovtSuccess(false);
       setOtp('');
       setLoading(false);
@@ -139,6 +147,15 @@ export function AuthModal({
       return setError('Please enter a valid email address.');
     }
 
+    if (demoOtpEnabled && useDemoOtp) {
+      setOtp('');
+      setStep('otp');
+      setStatusMessage(
+        `Simulated Demo OTP mode active for ${cleanEmail}. Enter demo code ${DEMO_EMAIL_OTP} below (prototype simulation only — not real email verification).`,
+      );
+      return;
+    }
+
     const activeCooldown = getOtpCooldownRemaining(cleanEmail);
     if (activeCooldown > 0) {
       setResendCooldown(activeCooldown);
@@ -173,6 +190,15 @@ export function AuthModal({
 
   const handleResendOtp = async () => {
     const cleanEmail = email.trim().toLowerCase();
+    if (demoOtpEnabled && useDemoOtp) {
+      setOtp('');
+      setStep('otp');
+      setStatusMessage(
+        `Simulated Demo OTP mode active for ${cleanEmail}. Enter demo code ${DEMO_EMAIL_OTP} below (prototype simulation only — not real email verification).`,
+      );
+      return;
+    }
+
     const activeCooldown = getOtpCooldownRemaining(cleanEmail);
     if (activeCooldown > 0 || resendCooldown > 0 || loading) {
       if (activeCooldown > 0) setResendCooldown(activeCooldown);
@@ -208,11 +234,20 @@ export function AuthModal({
     setError('');
     setLoading(true);
 
-    const res = await verifyPublicEmailOtp({
-      email: email.trim().toLowerCase(),
-      token: otp,
-      fallbackName: mode === 'signup' ? name.trim() : undefined,
-    });
+    const res =
+      demoOtpEnabled && useDemoOtp
+        ? await signInWithDemoOtp({
+            email: email.trim().toLowerCase(),
+            otp,
+            fullName: mode === 'signup' ? name.trim() : undefined,
+            age: mode === 'signup' && age ? Number.parseInt(age, 10) : undefined,
+            phone: mode === 'signup' && phone.trim() ? phone.trim() : undefined,
+          })
+        : await verifyPublicEmailOtp({
+            email: email.trim().toLowerCase(),
+            token: otp,
+            fallbackName: mode === 'signup' ? name.trim() : undefined,
+          });
     setLoading(false);
 
     if (!res.ok || !res.account) {
@@ -297,6 +332,32 @@ export function AuthModal({
             verification and approval.
           </p>
         </div>
+
+        {demoOtpEnabled && mode !== 'govt_request' && step === 'form' && (
+          <div className="mt-3 rounded-md border border-[#8A5A18]/30 bg-[#8A5A18]/8 p-3 text-xs text-[#292524]">
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                checked={useDemoOtp}
+                onChange={(e) => {
+                  setUseDemoOtp(e.target.checked);
+                  setError('');
+                  setStatusMessage('');
+                }}
+                className="mt-0.5"
+              />
+              <span>
+                <strong className="text-[#8A5A18]">
+                  Simulated Demo OTP Mode (Staging Preview Only)
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-[#57534E]">
+                  Works without Gmail delivery using code <code>{DEMO_EMAIL_OTP}</code>. Not real
+                  email verification; blocks contributions, Yathra Credits, and admin access.
+                </span>
+              </span>
+            </label>
+          </div>
+        )}
 
         {mode !== 'govt_request' && step === 'form' && (
           <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg bg-[#F2EFE9] p-1">

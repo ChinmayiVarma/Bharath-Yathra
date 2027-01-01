@@ -380,7 +380,8 @@ describe('publicAuthService (src/services/publicAuthService.ts)', () => {
     };
 
     const sanitized = sanitizeLocalPrototypeAccount(tampered);
-    expect(sanitized.isDemo).toBe(false);
+    expect(sanitized.isDemo).toBe(true);
+    expect(sanitized.authProvider).toBe('local_prototype');
     expect(sanitized.govtJurisdiction).toBeUndefined();
     expect(sanitized.roles).toEqual({
       student: 'none',
@@ -615,5 +616,145 @@ describe('publicAuthService (src/services/publicAuthService.ts)', () => {
     });
     expect(verifyRateRes.ok).toBe(false);
     expect(verifyRateRes.error).toContain('Too many verification attempts');
+  });
+
+  it('allows Demo OTP on Vercel Preview staging builds and always disables it on Vercel Production', async () => {
+    // 1. Vercel Production must ALWAYS block Demo OTP, even if staging flags are misconfigured
+    vi.stubEnv('VITE_VERCEL_ENV', 'production');
+    vi.stubEnv('VITE_ENABLE_DEMO_OTP', 'true');
+    vi.stubEnv('VITE_APP_ENV', 'staging');
+    vi.resetModules();
+
+    let mod = await import('../services/publicAuthService');
+    expect(mod.isDemoOtpAllowed()).toBe(false);
+
+    const prodBlocked = await mod.signInWithDemoOtp({
+      email: 'demo@example.com',
+      otp: '482910',
+    });
+    expect(prodBlocked.ok).toBe(false);
+
+    // 2. Non-staging VITE_APP_ENV must also block Demo OTP on Preview
+    vi.stubEnv('VITE_VERCEL_ENV', 'preview');
+    vi.stubEnv('VITE_APP_ENV', 'production');
+    vi.resetModules();
+    mod = await import('../services/publicAuthService');
+    expect(mod.isDemoOtpAllowed()).toBe(false);
+
+    // 3. Missing VITE_ENABLE_DEMO_OTP must block Demo OTP on Preview
+    vi.stubEnv('VITE_APP_ENV', 'staging');
+    vi.stubEnv('VITE_ENABLE_DEMO_OTP', 'false');
+    vi.resetModules();
+    mod = await import('../services/publicAuthService');
+    expect(mod.isDemoOtpAllowed()).toBe(false);
+
+    // 4. Vercel Preview + VITE_ENABLE_DEMO_OTP=true + VITE_APP_ENV=staging enables Demo OTP
+    vi.stubEnv('VITE_ENABLE_DEMO_OTP', 'true');
+    vi.resetModules();
+    mod = await import('../services/publicAuthService');
+    expect(mod.isDemoOtpAllowed()).toBe(true);
+
+    const badCode = await mod.signInWithDemoOtp({ email: 'demo@example.com', otp: '000000' });
+    expect(badCode.ok).toBe(false);
+
+    const okRes = await mod.signInWithDemoOtp({
+      email: 'demo@example.com',
+      otp: '482910',
+      fullName: 'Demo Visitor',
+    });
+    expect(okRes.ok).toBe(true);
+    expect(okRes.account?.isDemo).toBe(true);
+    expect(okRes.account?.authProvider).toBe('local_prototype');
+    expect(okRes.account?.verifications.emailVerified).toBe(false);
+    expect(okRes.account?.verifications.emailVerifiedAt).toBeUndefined();
+    expect(okRes.account?.verifications.demoOtpAcceptedAt).toBeTruthy();
+    expect(okRes.account?.roles.admin).toBe('none');
+
+    // Tampered localStorage verifications/roles are stripped by sanitizeLocalPrototypeAccount
+    const tampered = mod.sanitizeLocalPrototypeAccount({
+      ...okRes.account!,
+      roles: {
+        student: 'verified',
+        traveller: 'verified',
+        contributor: true,
+        reviewer: 'verified',
+        admin: 'super_admin',
+      },
+      verifications: {
+        ...okRes.account!.verifications,
+        emailVerified: true,
+        emailVerifiedAt: '2027-01-01T00:00:00Z',
+        identityVerified: true,
+        faceAuthVerified: true,
+      },
+    });
+    expect(tampered.isDemo).toBe(true);
+    expect(tampered.authProvider).toBe('local_prototype');
+    expect(tampered.verifications.emailVerified).toBe(false);
+    expect(tampered.verifications.emailVerifiedAt).toBeUndefined();
+    expect(tampered.verifications.identityVerified).toBe(false);
+    expect(tampered.roles.admin).toBe('none');
+    expect(tampered.roles.contributor).toBe(false);
+    expect(tampered.roles.reviewer).toBe('none');
+    expect(tampered.roles.traveller).toBe('general');
+
+    const {
+      isSimulatedDemoAccount,
+      isAuthorizedAdmin,
+      canSubmitDestination,
+      canSubmitAlert,
+      canAccessDashboardRole,
+    } = await import('../utils/permissions');
+
+    // Removing demoOtpAcceptedAt or changing it to an arbitrary value cannot bypass demo blocks
+    const markerRemoved = mod.sanitizeLocalPrototypeAccount({
+      ...tampered,
+      roles: {
+        ...tampered.roles,
+        admin: 'govt_admin',
+        contributor: true,
+        reviewer: 'verified',
+      },
+      verifications: {
+        ...tampered.verifications,
+        emailVerified: true,
+        demoOtpAcceptedAt: undefined,
+      },
+    });
+    expect(markerRemoved.isDemo).toBe(true);
+    expect(markerRemoved.authProvider).toBe('local_prototype');
+    expect(markerRemoved.verifications.emailVerified).toBe(false);
+    expect(markerRemoved.verifications.emailVerifiedAt).toBeUndefined();
+    expect(markerRemoved.roles.admin).toBe('none');
+    expect(markerRemoved.roles.contributor).toBe(false);
+    expect(markerRemoved.roles.reviewer).toBe('none');
+    expect(isSimulatedDemoAccount(markerRemoved)).toBe(true);
+    expect(isAuthorizedAdmin(markerRemoved)).toBe(false);
+    expect(canSubmitDestination(markerRemoved)).toBe(false);
+    expect(canSubmitAlert(markerRemoved)).toBe(false);
+    expect(canAccessDashboardRole(markerRemoved, 'admin')).toBe(false);
+    expect(canAccessDashboardRole(markerRemoved, 'contributor')).toBe(false);
+    expect(canAccessDashboardRole(markerRemoved, 'reviewer')).toBe(false);
+
+    const markerModified = mod.sanitizeLocalPrototypeAccount({
+      ...okRes.account!,
+      verifications: {
+        ...okRes.account!.verifications,
+        emailVerified: true,
+        demoOtpAcceptedAt: 'tampered-arbitrary-value',
+      },
+    });
+    expect(isSimulatedDemoAccount(markerModified)).toBe(true);
+    expect(markerModified.verifications.emailVerified).toBe(false);
+    expect(isAuthorizedAdmin(markerModified)).toBe(false);
+    expect(canSubmitDestination(markerModified)).toBe(false);
+    expect(canSubmitAlert(markerModified)).toBe(false);
+
+    expect(isAuthorizedAdmin(okRes.account!)).toBe(false);
+    expect(canSubmitDestination(okRes.account!)).toBe(false);
+    expect(canSubmitAlert(okRes.account!)).toBe(false);
+    expect(canAccessDashboardRole(okRes.account!, 'admin')).toBe(false);
+    expect(canAccessDashboardRole(okRes.account!, 'contributor')).toBe(false);
+    expect(canAccessDashboardRole(okRes.account!, 'reviewer')).toBe(false);
   });
 });

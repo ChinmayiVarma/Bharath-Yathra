@@ -16,6 +16,7 @@ export interface VerificationResult {
   simulated: true;
 }
 
+export const DEMO_EMAIL_OTP = '482910';
 export const DEMO_PHONE_OTP = '639204';
 
 function makeSimulatedRef(prefix: string): string {
@@ -35,6 +36,42 @@ export function isValidEmail(email: string): boolean {
 export function isValidPhone(phone: string): boolean {
   const digits = phone.replace(/[^\d]/g, '');
   return digits.length >= 10 && digits.length <= 15;
+}
+
+export async function simulateEmailOtpVerification(
+  email: string,
+  otp: string,
+): Promise<VerificationResult> {
+  await delay(300);
+  if (!isValidEmail(email)) {
+    return {
+      success: false,
+      referenceId: '',
+      message: 'Please enter a valid email address.',
+      completedAt: '',
+      simulated: true,
+    };
+  }
+  if (otp.trim() !== DEMO_EMAIL_OTP) {
+    return {
+      success: false,
+      referenceId: '',
+      message: `Invalid verification code. In simulated demo mode, enter ${DEMO_EMAIL_OTP}.`,
+      completedAt: '',
+      simulated: true,
+    };
+  }
+  return {
+    success: true,
+    referenceId: makeSimulatedRef('EML'),
+    message: `Simulated email OTP accepted for ${email.trim()} (prototype simulation only — not real email verification).`,
+    completedAt: new Date().toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }),
+    simulated: true,
+  };
 }
 
 /**

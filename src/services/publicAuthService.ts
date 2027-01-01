@@ -3,7 +3,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { AppScreen, RoleCategory, UserAccount } from '../types/rbac';
 import { canAccessDashboardRole } from '../utils/permissions';
 import { buildUserAccountFromSupabase } from './adminAuthService';
-import { isValidEmail, isValidPhone } from './verificationService';
+import { isValidEmail, isValidPhone, simulateEmailOtpVerification } from './verificationService';
 
 export interface PublicOtpSendResult {
   ok: boolean;
@@ -93,9 +93,14 @@ export function extractSafeSignupMetadata(
  * browser storage manipulation can never grant admin, govt_admin, reviewer, or contributor access.
  */
 export function sanitizeLocalPrototypeAccount(account: UserAccount): UserAccount {
+  const isDemoOtp =
+    account.authProvider === 'local_prototype' ||
+    account.isDemo === true ||
+    Boolean(account.verifications?.demoOtpAcceptedAt) ||
+    account.id.startsWith('demo-otp-');
   return {
     ...account,
-    isDemo: false,
+    isDemo: isDemoOtp,
     authProvider: 'local_prototype',
     govtDepartment: undefined,
     govtJurisdiction: undefined,
@@ -105,6 +110,21 @@ export function sanitizeLocalPrototypeAccount(account: UserAccount): UserAccount
       contributor: false,
       reviewer: 'none',
       admin: 'none',
+    },
+    verifications: {
+      ...account.verifications,
+      emailVerified: false,
+      emailVerifiedAt: undefined,
+      phoneVerified: false,
+      studentInstitutionalVerified: false,
+      identityVerified: false,
+      faceAuthVerified: false,
+      ...(isDemoOtp
+        ? {
+            demoOtpAcceptedAt:
+              account.verifications?.demoOtpAcceptedAt ?? new Date().toISOString(),
+          }
+        : {}),
     },
   };
 }
@@ -410,6 +430,81 @@ export async function verifyPublicEmailOtp(params: {
   }
 
   return { ok: true, account: hydrated.account, error: null };
+}
+
+/**
+ * Returns true ONLY in non-production staging environments (including Vercel Preview
+ * for `staging`) where Demo OTP is explicitly enabled.
+ * Always disabled on Vercel Production (`VERCEL_ENV === 'production'`).
+ */
+export function isDemoOtpAllowed(): boolean {
+  if (import.meta.env?.VITE_VERCEL_ENV === 'production') return false;
+  if (import.meta.env?.VITE_ENABLE_DEMO_OTP !== 'true') return false;
+  if (import.meta.env?.VITE_APP_ENV !== 'staging') return false;
+  return true;
+}
+
+/**
+ * Signs into a local-only simulated Demo OTP account (staging preview only).
+ * Never sets `verifications.emailVerified = true` or `emailVerifiedAt`, never
+ * creates a Supabase session, and never grants admin/moderator/credits privileges.
+ */
+export async function signInWithDemoOtp(params: {
+  email: string;
+  otp: string;
+  fullName?: string;
+  age?: number;
+  phone?: string;
+}): Promise<PublicOtpVerifyResult> {
+  if (!isDemoOtpAllowed()) {
+    return {
+      ok: false,
+      account: null,
+      error: 'Simulated Demo OTP is disabled in this environment.',
+    };
+  }
+
+  const cleanEmail = params.email.trim().toLowerCase();
+  const simResult = await simulateEmailOtpVerification(cleanEmail, params.otp);
+  if (!simResult.success) {
+    return { ok: false, account: null, error: simResult.message };
+  }
+
+  const cleanName = params.fullName?.trim() || cleanEmail.split('@')[0] || 'Demo Explorer';
+  const validAge =
+    typeof params.age === 'number' && Number.isFinite(params.age) && params.age >= 8 && params.age <= 100
+      ? params.age
+      : undefined;
+  const cleanPhone = params.phone?.trim();
+
+  const account: UserAccount = {
+    id: `demo-otp-${cleanEmail.replace(/[^a-z0-9]/g, '-')}`,
+    name: cleanName,
+    email: cleanEmail,
+    age: validAge,
+    phone: cleanPhone && isValidPhone(cleanPhone) ? cleanPhone : undefined,
+    roles: {
+      student: 'none',
+      traveller: 'general',
+      contributor: false,
+      reviewer: 'none',
+      admin: 'none',
+    },
+    verifications: {
+      emailVerified: false,
+      demoOtpAcceptedAt: new Date().toISOString(),
+      phoneVerified: false,
+      studentInstitutionalVerified: false,
+      identityVerified: false,
+      faceAuthVerified: false,
+      visitEvidenceCount: 0,
+    },
+    createdAt: new Date().toISOString(),
+    isDemo: true,
+    authProvider: 'local_prototype',
+  };
+
+  return { ok: true, account, error: null };
 }
 
 /**

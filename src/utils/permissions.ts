@@ -259,17 +259,28 @@ export function normalizeIndianState(input: string): string | null {
   return STATE_LOOKUP.get(cleaned) ?? null;
 }
 
-export function isAuthorizedAdmin(user: UserAccount | null): boolean {
+export function isSimulatedDemoAccount(user: UserAccount | null): boolean {
   if (!user) return false;
+  return (
+    user.authProvider === 'local_prototype' ||
+    user.isDemo === true ||
+    Boolean(user.verifications?.demoOtpAcceptedAt) ||
+    user.id.startsWith('demo-otp-')
+  );
+}
+
+export function isAuthorizedAdmin(user: UserAccount | null): boolean {
+  if (!user || isSimulatedDemoAccount(user)) return false;
   return user.roles.admin === 'super_admin' || user.roles.admin === 'govt_admin';
 }
 
 export function isSuperAdmin(user: UserAccount | null): boolean {
+  if (isSimulatedDemoAccount(user)) return false;
   return Boolean(user && user.roles.admin === 'super_admin');
 }
 
 export function canSubmitDestination(user: UserAccount | null): boolean {
-  if (!user) return false;
+  if (!user || isSimulatedDemoAccount(user)) return false;
   return (
     user.roles.contributor === true &&
     user.verifications.emailVerified &&
@@ -280,7 +291,8 @@ export function canSubmitDestination(user: UserAccount | null): boolean {
 }
 
 export function canSubmitAlert(user: UserAccount | null): boolean {
-  return Boolean(user && user.id);
+  if (!user || isSimulatedDemoAccount(user)) return false;
+  return Boolean(user.id);
 }
 
 const AUTHORITY_IMPERSONATION_PATTERN =
@@ -309,6 +321,9 @@ export function isAlertPubliclyVisible(
 
 export function canAccessDashboardRole(user: UserAccount | null, role: RoleCategory): boolean {
   if (!user) return false;
+  if (isSimulatedDemoAccount(user) && role !== 'traveller' && role !== 'student') {
+    return false;
+  }
   switch (role) {
     case 'traveller':
       return true;

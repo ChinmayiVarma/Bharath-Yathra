@@ -88,6 +88,7 @@ import {
   hasAuthorityImpersonation,
   hasDuplicateDestination,
   isAuthorizedAdmin,
+  isSimulatedDemoAccount,
   isMeaningfulEvidence,
   isMeaningfulText,
   isSuperAdmin,
@@ -790,7 +791,7 @@ export function App() {
       destinationId: number | null,
       answersByQuestionId: Record<string, 'A' | 'B' | 'C' | 'D'>,
     ): Promise<QuizCreditSubmitResult | null> => {
-      if (!currentUser || currentUser.authProvider !== 'supabase') {
+      if (!currentUser || currentUser.authProvider !== 'supabase' || isSimulatedDemoAccount(currentUser)) {
         return null;
       }
       const res = await submitQuizForCredits({ destinationId, answersByQuestionId });
@@ -804,24 +805,36 @@ export function App() {
 
   const handleModerateCreditSubmission = useCallback(
     async (submissionId: string, decision: 'approved' | 'rejected', note: string) => {
+      if (isSimulatedDemoAccount(currentUser)) {
+        return {
+          ok: false,
+          error: 'Simulated demo accounts cannot moderate submissions.',
+        };
+      }
       const res = await moderateContributionSubmission({ submissionId, decision, note });
       if (res.ok) {
         await refreshCredits();
       }
       return { ok: res.ok, error: res.error };
     },
-    [refreshCredits],
+    [currentUser, refreshCredits],
   );
 
   const handleReverseCreditTransaction = useCallback(
     async (transactionId: string, reason: string) => {
+      if (isSimulatedDemoAccount(currentUser)) {
+        return {
+          ok: false,
+          error: 'Simulated demo accounts cannot reverse credit transactions.',
+        };
+      }
       const res = await reverseCreditTransaction({ transactionId, reason });
       if (res.ok) {
         await refreshCredits();
       }
       return res;
     },
-    [refreshCredits],
+    [currentUser, refreshCredits],
   );
 
   const contributionSubmitPendingRef = useRef(false);
@@ -1962,6 +1975,14 @@ export function App() {
   const handleSubmitReview = (review: ReviewSubmission) => {
     if (!currentUser || currentUser.roles.reviewer === 'none') {
       showNotice('error', 'Access denied: activate a Reviewer role before submitting reviews.');
+      return;
+    }
+
+    if (isSimulatedDemoAccount(currentUser)) {
+      showNotice(
+        'error',
+        'Simulated demo accounts cannot submit reviews. Sign in with verified Supabase Email OTP.',
+      );
       return;
     }
 

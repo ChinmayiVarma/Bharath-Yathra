@@ -2,6 +2,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+if (process.env.VERCEL_ENV && !process.env.VITE_VERCEL_ENV) {
+  process.env.VITE_VERCEL_ENV = process.env.VERCEL_ENV;
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {

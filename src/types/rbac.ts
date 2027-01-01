@@ -25,6 +25,7 @@ export interface VerificationRecords {
   // Never store raw Aadhaar numbers, passport images, or biometric templates in frontend state or storage.
   emailVerified: boolean;
   emailVerifiedAt?: string;
+  demoOtpAcceptedAt?: string;
   phoneVerified: boolean;
   phoneVerifiedAt?: string;
   studentInstitutionalVerified: boolean;
