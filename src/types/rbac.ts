@@ -60,6 +60,7 @@ export interface UserAccount {
   createdAt: string;
   isDemo?: boolean;
   authProvider?: 'supabase' | 'local_prototype';
+  demoSelectedRole?: 'traveller' | 'student' | 'contributor';
   govtDepartment?: string;
   govtJurisdiction?: string;
 }

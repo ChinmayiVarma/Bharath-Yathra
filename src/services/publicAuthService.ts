@@ -99,10 +99,17 @@ export function sanitizeLocalPrototypeAccount(account: UserAccount): UserAccount
     account.isDemo === true ||
     Boolean(account.verifications?.demoOtpAcceptedAt) ||
     account.id.startsWith('demo-otp-');
+  const safeDemoRole =
+    account.demoSelectedRole === 'contributor' ||
+    account.demoSelectedRole === 'student' ||
+    account.demoSelectedRole === 'traveller'
+      ? account.demoSelectedRole
+      : undefined;
   return {
     ...account,
     isDemo: isDemoOtp,
     authProvider: 'local_prototype',
+    demoSelectedRole: safeDemoRole,
     govtDepartment: undefined,
     govtJurisdiction: undefined,
     roles: {
@@ -682,6 +689,7 @@ export async function signInWithDemoOtp(params: {
   fullName?: string;
   age?: number;
   phone?: string;
+  selectedRole?: RoleCategory | null;
 }): Promise<PublicOtpVerifyResult> {
   if (!isDemoOtpAllowed()) {
     return {
@@ -703,6 +711,13 @@ export async function signInWithDemoOtp(params: {
       ? params.age
       : undefined;
   const cleanPhone = params.phone?.trim();
+
+  const safeDemoRole =
+    params.selectedRole === 'contributor' ||
+    params.selectedRole === 'student' ||
+    params.selectedRole === 'traveller'
+      ? params.selectedRole
+      : undefined;
 
   const account: UserAccount = {
     id: `demo-otp-${cleanEmail.replace(/[^a-z0-9]/g, '-')}`,
@@ -729,6 +744,7 @@ export async function signInWithDemoOtp(params: {
     createdAt: new Date().toISOString(),
     isDemo: true,
     authProvider: 'local_prototype',
+    demoSelectedRole: safeDemoRole,
   };
 
   return { ok: true, account, error: null };
@@ -882,5 +898,12 @@ export function getDefaultRoleForAccount(account: UserAccount): RoleCategory {
   if (account.roles.contributor) return 'contributor';
   if (account.roles.reviewer !== 'none') return 'reviewer';
   if (account.roles.student !== 'none') return 'student';
+  if (
+    account.demoSelectedRole === 'contributor' ||
+    account.demoSelectedRole === 'student' ||
+    account.demoSelectedRole === 'traveller'
+  ) {
+    return account.demoSelectedRole;
+  }
   return 'traveller';
 }

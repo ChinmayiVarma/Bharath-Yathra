@@ -1215,4 +1215,50 @@ describe('publicAuthService (src/services/publicAuthService.ts)', () => {
     expect(retryRes.status).toBe('ok');
     expect(retryRes.account?.email).toBe('traveller@example.com');
   });
+
+  it('preserves contributor role in staging Demo OTP without granting real contributor or admin privileges', async () => {
+    vi.stubEnv('VITE_VERCEL_ENV', 'preview');
+    vi.stubEnv('VITE_APP_ENV', 'staging');
+    vi.stubEnv('VITE_ENABLE_DEMO_OTP', 'true');
+    vi.resetModules();
+
+    const mod = await import('../services/publicAuthService');
+    const perms = await import('../utils/permissions');
+
+    const contributorDemo = await mod.signInWithDemoOtp({
+      email: 'contrib-demo@example.com',
+      otp: '482910',
+      fullName: 'Contributor Demo',
+      selectedRole: 'contributor',
+    });
+    expect(contributorDemo.ok).toBe(true);
+    expect(contributorDemo.account?.demoSelectedRole).toBe('contributor');
+    expect(mod.getDefaultRoleForAccount(contributorDemo.account!)).toBe('contributor');
+    expect(perms.canAccessDashboardRole(contributorDemo.account, 'contributor')).toBe(true);
+    expect(perms.canSubmitDestination(contributorDemo.account)).toBe(false);
+    expect(perms.isAuthorizedAdmin(contributorDemo.account)).toBe(false);
+
+    const travellerDemo = await mod.signInWithDemoOtp({
+      email: 'traveller-demo@example.com',
+      otp: '482910',
+      fullName: 'Traveller Demo',
+      selectedRole: 'traveller',
+    });
+    expect(travellerDemo.ok).toBe(true);
+    expect(travellerDemo.account?.demoSelectedRole).toBe('traveller');
+    expect(mod.getDefaultRoleForAccount(travellerDemo.account!)).toBe('traveller');
+    expect(perms.canAccessDashboardRole(travellerDemo.account, 'contributor')).toBe(false);
+    expect(perms.canAccessDashboardRole(travellerDemo.account, 'admin')).toBe(false);
+
+    const forgedDemoRole = mod.sanitizeLocalPrototypeAccount({
+      ...contributorDemo.account!,
+      demoSelectedRole: 'admin' as unknown as 'contributor',
+    });
+    expect(forgedDemoRole.demoSelectedRole).toBeUndefined();
+    expect(mod.getDefaultRoleForAccount(forgedDemoRole)).toBe('traveller');
+    expect(perms.canAccessDashboardRole(forgedDemoRole, 'admin')).toBe(false);
+
+    const preservedContributor = mod.sanitizeLocalPrototypeAccount(contributorDemo.account!);
+    expect(preservedContributor.demoSelectedRole).toBe('contributor');
+  });
 });

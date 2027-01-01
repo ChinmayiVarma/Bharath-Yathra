@@ -371,6 +371,7 @@ export function AuthModal({
           email: cleanEmail,
           otp,
           fullName: mode === 'signup' ? name.trim() : undefined,
+          selectedRole: targetRole,
         });
         if (!simCheck.ok || !simCheck.account) {
           return setError(simCheck.error ?? 'Invalid simulated verification code.');
@@ -434,6 +435,7 @@ export function AuthModal({
             fullName: name.trim(),
             age: age ? Number.parseInt(age, 10) : undefined,
             phone: phone.trim() ? phone.trim() : undefined,
+            selectedRole: targetRole,
           })
         : await completePublicSignupPassword({
             expectedEmail: verifiedSignupEmail,

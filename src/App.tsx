@@ -34,6 +34,7 @@ import {
   applySignupPreservation,
   fetchAuthenticatedUserAccountResult,
   getDefaultRoleForAccount,
+  isDemoOtpAllowed,
   resolveDashboardGuard,
   sanitizeLocalPrototypeAccount,
   updateAuthenticatedUserProfile,
@@ -125,6 +126,46 @@ const STORAGE_SUBS = 'bharath_yathra_submissions_v3';
 const STORAGE_REVIEWS = 'bharath_yathra_reviews_v3';
 const STORAGE_GOVT = 'bharath_yathra_govt_requests_v3';
 const STORAGE_UI_STATE = 'bharath_yathra_ui_state_v1';
+const DEMO_OTP_SESSION_KEY = 'bharath_yathra_demo_otp_session_v1';
+
+function loadSanitizedDemoOtpSession(): UserAccount | null {
+  if (!isDemoOtpAllowed()) return null;
+  try {
+    const raw = window.localStorage.getItem(DEMO_OTP_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const candidate = parsed as UserAccount;
+    if (typeof candidate.id !== 'string' || typeof candidate.email !== 'string') return null;
+    const sanitized = sanitizeLocalPrototypeAccount(candidate);
+    return isSimulatedDemoAccount(sanitized) ? sanitized : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDemoOtpSession(account: UserAccount): void {
+  if (!isDemoOtpAllowed() || !isSimulatedDemoAccount(account)) {
+    clearDemoOtpSession();
+    return;
+  }
+  try {
+    window.localStorage.setItem(
+      DEMO_OTP_SESSION_KEY,
+      JSON.stringify(sanitizeLocalPrototypeAccount(account)),
+    );
+  } catch {
+    // Ignore storage errors in staging prototype mode
+  }
+}
+
+function clearDemoOtpSession(): void {
+  try {
+    window.localStorage.removeItem(DEMO_OTP_SESSION_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 // Legacy v2 keys used strictly for non-destructive one-time migration
 const LEGACY_PROGRESS_V2 = 'bharath_yathra_progress_v2';
@@ -516,23 +557,28 @@ function loadInitialPrototypeState() {
   if (uiStateRes.warning) warnings.push(uiStateRes.warning);
 
   const supabaseActive = isSupabaseConfigured();
+  const demoSessionUser =
+    supabaseActive && isDemoOtpAllowed() ? loadSanitizedDemoOtpSession() : null;
   const accounts = supabaseActive
     ? []
     : deduplicateById(accountsRes.value).map(sanitizeLocalPrototypeAccount);
   const effectiveSessionId = supabaseActive
-    ? null
+    ? demoSessionUser?.id ?? null
     : sessionRes.value && sessionRes.value !== DEMO_SANDBOX_ADMIN.id
       ? sessionRes.value
       : null;
-  const initialUser: UserAccount | null = effectiveSessionId
-    ? accounts.find((a) => a.id === effectiveSessionId) ?? null
-    : null;
-  const restoredUiState = supabaseActive
-    ? {
-        screen: uiStateRes.value.screen,
-        activeRole: uiStateRes.value.activeRole,
-      }
-    : resolveRestoredUiState(uiStateRes.value, initialUser);
+  const initialUser: UserAccount | null = supabaseActive
+    ? demoSessionUser
+    : effectiveSessionId
+      ? accounts.find((a) => a.id === effectiveSessionId) ?? null
+      : null;
+  const restoredUiState =
+    supabaseActive && !demoSessionUser
+      ? {
+          screen: uiStateRes.value.screen,
+          activeRole: uiStateRes.value.activeRole,
+        }
+      : resolveRestoredUiState(uiStateRes.value, initialUser);
 
   const subsKey = hasStorageKey(STORAGE_SUBS)
     ? STORAGE_SUBS
@@ -673,7 +719,9 @@ export function App() {
   );
   const [accounts, setAccounts] = useState<UserAccount[]>(initialState.accounts);
   const [sessionUserId, setSessionUserId] = useState<string | null>(initialState.sessionUserId);
-  const [supabaseAdminAccount, setSupabaseAdminAccount] = useState<UserAccount | null>(null);
+  const [supabaseAdminAccount, setSupabaseAdminAccount] = useState<UserAccount | null>(() =>
+    isSupabaseConfigured() && isDemoOtpAllowed() ? loadSanitizedDemoOtpSession() : null,
+  );
   const [authHydrating, setAuthHydrating] = useState<boolean>(() => isSupabaseConfigured());
   const [authHydrationError, setAuthHydrationError] = useState<string | null>(null);
   const [retryAuthTick, setRetryAuthTick] = useState(0);
@@ -990,6 +1038,7 @@ export function App() {
         const merged = isPendingMatch
           ? applySignupPreservation(res.account, pending.hints, true)
           : res.account;
+        clearDemoOtpSession();
         setAuthHydrationError(null);
         setSupabaseAdminAccount(merged);
         setSessionUserId(merged.id);
@@ -999,7 +1048,13 @@ export function App() {
         );
       } else {
         setAuthHydrationError(null);
-        clearSupabaseSession();
+        const demoSession = isDemoOtpAllowed() ? loadSanitizedDemoOtpSession() : null;
+        if (demoSession) {
+          setSupabaseAdminAccount(demoSession);
+          setSessionUserId(demoSession.id);
+        } else {
+          clearSupabaseSession();
+        }
       }
       setAuthHydrating(false);
     };
@@ -1016,7 +1071,18 @@ export function App() {
         pendingSignupRef.current = null;
         setAuthHydrationError(null);
         setAuthHydrating(false);
-        clearSupabaseSession();
+        if (event === 'SIGNED_OUT') {
+          clearDemoOtpSession();
+          clearSupabaseSession();
+          return;
+        }
+        const demoSession = isDemoOtpAllowed() ? loadSanitizedDemoOtpSession() : null;
+        if (demoSession) {
+          setSupabaseAdminAccount(demoSession);
+          setSessionUserId(demoSession.id);
+        } else {
+          clearSupabaseSession();
+        }
         return;
       }
 
@@ -1299,6 +1365,11 @@ export function App() {
       pendingSignupRef.current = null;
     }
 
+    if (isSimulatedDemoAccount(safeAccount) && isDemoOtpAllowed()) {
+      saveDemoOtpSession(safeAccount);
+    } else {
+      clearDemoOtpSession();
+    }
     setAuthHydrationError(null);
     setAuthHydrating(false);
     setSupabaseAdminAccount(safeAccount);
@@ -1414,6 +1485,7 @@ export function App() {
     account: UserAccount,
     targetRole: Extract<RoleCategory, 'admin' | 'reviewer'>,
   ) => {
+    clearDemoOtpSession();
     setSavedOnly(false);
     setSupabaseAdminAccount(account);
     setSessionUserId(account.id);
@@ -1441,6 +1513,7 @@ export function App() {
           return;
         }
       }
+      clearDemoOtpSession();
       pendingSignupRef.current = null;
       setAuthHydrationError(null);
       setAuthHydrating(false);

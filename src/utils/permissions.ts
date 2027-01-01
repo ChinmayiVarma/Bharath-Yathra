@@ -337,7 +337,14 @@ export function isAlertPubliclyVisible(
 
 export function canAccessDashboardRole(user: UserAccount | null, role: RoleCategory): boolean {
   if (!user) return false;
-  if (isSimulatedDemoAccount(user) && role !== 'traveller' && role !== 'student') {
+  if (isSimulatedDemoAccount(user)) {
+    if (role === 'traveller') return true;
+    if (role === 'student') {
+      return user.roles.student !== 'none' || user.demoSelectedRole === 'student';
+    }
+    if (role === 'contributor') {
+      return user.demoSelectedRole === 'contributor';
+    }
     return false;
   }
   switch (role) {
