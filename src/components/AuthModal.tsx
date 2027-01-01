@@ -157,12 +157,18 @@ export function AuthModal({
     setLoading(false);
 
     if (!res.ok) {
+      if (res.retryAfterSeconds) {
+        setResendCooldown(setOtpCooldown(cleanEmail, res.retryAfterSeconds));
+      }
       return setError(res.error ?? 'Could not send verification code.');
     }
 
+    setOtp('');
     setStep('otp');
     setResendCooldown(setOtpCooldown(cleanEmail));
-    setStatusMessage(`A verification code has been sent to ${cleanEmail}.`);
+    setStatusMessage(
+      `Verification code requested for ${cleanEmail}. If email delivery is enabled and rate limits allow, check your inbox and spam folder.`,
+    );
   };
 
   const handleResendOtp = async () => {
@@ -173,6 +179,8 @@ export function AuthModal({
       return;
     }
     setError('');
+    setStatusMessage('');
+    setOtp('');
     const parsedAge = age.trim() ? Number.parseInt(age, 10) : undefined;
     setLoading(true);
     const res = await sendPublicEmailOtp({
@@ -184,10 +192,15 @@ export function AuthModal({
     });
     setLoading(false);
     if (!res.ok) {
+      if (res.retryAfterSeconds) {
+        setResendCooldown(setOtpCooldown(cleanEmail, res.retryAfterSeconds));
+      }
       return setError(res.error ?? 'Could not resend verification code.');
     }
     setResendCooldown(setOtpCooldown(cleanEmail));
-    setStatusMessage('A new verification code has been sent to your email.');
+    setStatusMessage(
+      `A new verification code has been requested for ${cleanEmail}. Check your inbox and spam folder.`,
+    );
   };
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
@@ -436,19 +449,20 @@ export function AuthModal({
         {(mode === 'login' || mode === 'signup') && step === 'otp' && (
           <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
             <p className="text-xs leading-relaxed text-[#57534E]">
-              Enter the one-time verification code sent to <strong>{email.trim().toLowerCase()}</strong>.
+              Enter the 6-digit verification code sent to <strong>{email.trim().toLowerCase()}</strong>.
             </p>
             <label className="block text-sm">
-              <span className="font-medium text-[#1C1917]">Email Verification Code</span>
+              <span className="font-medium text-[#1C1917]">6-Digit Verification Code</span>
               <input
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                maxLength={8}
+                pattern="\d{6}"
+                maxLength={6}
                 required
                 value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-                placeholder="Enter OTP code"
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6-digit code"
                 className="mt-1.5 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2.5 text-center font-mono text-lg tracking-[0.25em] tabular-nums focus:border-[#1E3A5F] focus:outline-none"
               />
             </label>

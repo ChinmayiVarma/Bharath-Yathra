@@ -31,6 +31,7 @@ function createMockSupabase(options?: {
         user: {
           id: 'uid-100',
           email: 'traveller@example.com',
+          email_confirmed_at: '2026-06-01T00:00:00Z',
           created_at: '2026-06-01T00:00:00Z',
           user_metadata: { full_name: 'Asha', age: 24, phone: '+91 98480 12345' },
         },
@@ -264,7 +265,9 @@ describe('publicAuthService (src/services/publicAuthService.ts)', () => {
 
     expect(res.ok).toBe(false);
     expect(res.account).toBeNull();
-    expect(res.error).toBe('Token has expired or is invalid');
+    expect(res.error).toBe(
+      'Invalid or expired 6-digit verification code. Check the latest email or request a new code.',
+    );
   });
 
   it('distinguishes database role-query failures from genuine traveller accounts and allows retry', async () => {
@@ -294,9 +297,34 @@ describe('publicAuthService (src/services/publicAuthService.ts)', () => {
     const authResult = await fetchAuthenticatedUserAccountResult(undefined, {
       id: 'uid-100',
       email: 'traveller@example.com',
+      email_confirmed_at: '2026-06-01T00:00:00Z',
     } as never);
     expect(authResult.status).toBe('error');
     expect(authResult.account).toBeNull();
+  });
+
+  it('rejects unconfirmed users whose email_confirmed_at is null as unauthenticated', async () => {
+    const mockClient = createMockSupabase();
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { fetchAuthenticatedUserAccountResult } = await import(
+      '../services/publicAuthService'
+    );
+
+    const authResult = await fetchAuthenticatedUserAccountResult(undefined, {
+      id: 'uid-unconfirmed',
+      email: 'unconfirmed@example.com',
+      email_confirmed_at: null,
+    } as never);
+    expect(authResult).toEqual({
+      status: 'unauthenticated',
+      account: null,
+      error: null,
+    });
   });
 
   it('hydrates assigned backend roles when present in user_roles', async () => {
@@ -500,5 +528,92 @@ describe('publicAuthService (src/services/publicAuthService.ts)', () => {
     });
     expect(account.verifications.emailVerified).toBe(true);
     expect(getDefaultRoleForAccount(account)).toBe('traveller');
+  });
+
+  it('enforces exactly 6 digits in verifyPublicEmailOtp before calling Supabase', async () => {
+    const verifyOtp = vi.fn();
+    const mockClient = createMockSupabase({ verifyOtp });
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { verifyPublicEmailOtp } = await import('../services/publicAuthService');
+
+    for (const badToken of ['12345', '12345678', '12ab56', '']) {
+      const res = await verifyPublicEmailOtp({
+        email: 'user@example.com',
+        token: badToken,
+      });
+      expect(res.ok).toBe(false);
+      expect(res.error).toContain('6-digit');
+    }
+    expect(verifyOtp).not.toHaveBeenCalled();
+  });
+
+  it('maps expired, already-used, invalid, and rate-limited OTP errors cleanly', async () => {
+    const signInWithOtp = vi.fn().mockResolvedValue({
+      error: {
+        message: 'For security purposes, you can only request this after 45 seconds.',
+        status: 429,
+        code: 'over_email_send_rate_limit',
+      },
+    });
+    const verifyOtp = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: { user: null },
+        error: { message: 'Token has expired' },
+      })
+      .mockResolvedValueOnce({
+        data: { user: null },
+        error: { message: 'Token has already been used' },
+      })
+      .mockResolvedValueOnce({
+        data: { user: null },
+        error: { message: 'Invalid token' },
+      })
+      .mockResolvedValueOnce({
+        data: { user: null },
+        error: { message: 'Too many requests', status: 429 },
+      });
+
+    const mockClient = createMockSupabase({ signInWithOtp, verifyOtp });
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { sendPublicEmailOtp, verifyPublicEmailOtp } = await import(
+      '../services/publicAuthService'
+    );
+
+    const rateRes = await sendPublicEmailOtp({ email: 'user@example.com', mode: 'login' });
+    expect(rateRes).toEqual({
+      ok: false,
+      error: 'Too many verification code requests. Please wait 45s before requesting another code.',
+      retryAfterSeconds: 45,
+    });
+
+    const expiredRes = await verifyPublicEmailOtp({ email: 'user@example.com', token: '123456' });
+    expect(expiredRes.ok).toBe(false);
+    expect(expiredRes.error).toContain('expired');
+
+    const usedRes = await verifyPublicEmailOtp({ email: 'user@example.com', token: '123456' });
+    expect(usedRes.ok).toBe(false);
+    expect(usedRes.error).toContain('already been used');
+
+    const invalidRes = await verifyPublicEmailOtp({ email: 'user@example.com', token: '123456' });
+    expect(invalidRes.ok).toBe(false);
+    expect(invalidRes.error).toContain('Invalid or expired 6-digit');
+
+    const verifyRateRes = await verifyPublicEmailOtp({
+      email: 'user@example.com',
+      token: '123456',
+    });
+    expect(verifyRateRes.ok).toBe(false);
+    expect(verifyRateRes.error).toContain('Too many verification attempts');
   });
 });

@@ -8,6 +8,7 @@ import { isValidEmail, isValidPhone } from './verificationService';
 export interface PublicOtpSendResult {
   ok: boolean;
   error: string | null;
+  retryAfterSeconds?: number;
 }
 
 export interface PublicOtpVerifyResult {
@@ -205,6 +206,48 @@ export function buildDefaultTravellerAccount(
   };
 }
 
+function parseRateLimitSeconds(message: string): number {
+  const match = message.match(/after\s+(\d+)\s*seconds?/i);
+  if (match) {
+    const parsed = Number.parseInt(match[1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 60;
+}
+
+function isRateLimitAuthError(error: { message?: string; status?: number; code?: string }): boolean {
+  if (error.status === 429) return true;
+  const code = (error.code ?? '').toLowerCase();
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    code.includes('rate_limit') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('only request this after')
+  );
+}
+
+function formatOtpVerifyError(error: { message?: string; status?: number; code?: string } | null): string {
+  if (!error) return 'Invalid or expired 6-digit verification code.';
+  if (isRateLimitAuthError(error)) {
+    return 'Too many verification attempts. Please wait a moment and request a new 6-digit code.';
+  }
+  const msg = error.message ?? '';
+  if (/already.*used|consumed|\bused\b/i.test(msg)) {
+    return 'This 6-digit verification code has already been used. Request a new code to continue.';
+  }
+  if (/expired.*invalid|invalid.*expired/i.test(msg)) {
+    return 'Invalid or expired 6-digit verification code. Check the latest email or request a new code.';
+  }
+  if (/expired/i.test(msg)) {
+    return 'This 6-digit verification code has expired. Request a new code to continue.';
+  }
+  if (/invalid|otp|token/i.test(msg)) {
+    return 'Invalid or expired 6-digit verification code. Check the latest email or request a new code.';
+  }
+  return msg || 'Invalid or expired 6-digit verification code.';
+}
+
 /**
  * Sends a real Supabase Email OTP for registration (`shouldCreateUser: true`)
  * or login (`shouldCreateUser: false`).
@@ -259,6 +302,14 @@ export async function sendPublicEmailOtp(params: {
         error: 'No account was found for this email. Switch to Create Account to register.',
       };
     }
+    if (isRateLimitAuthError(error)) {
+      const retryAfterSeconds = parseRateLimitSeconds(error.message ?? '');
+      return {
+        ok: false,
+        error: `Too many verification code requests. Please wait ${retryAfterSeconds}s before requesting another code.`,
+        retryAfterSeconds,
+      };
+    }
     return { ok: false, error: error.message };
   }
 
@@ -282,8 +333,12 @@ export async function verifyPublicEmailOtp(params: {
   if (!isValidEmail(cleanEmail)) {
     return { ok: false, account: null, error: 'Enter a valid email address.' };
   }
-  if (!/^\d{6,8}$/.test(cleanToken)) {
-    return { ok: false, account: null, error: 'Enter the numeric verification code from your email.' };
+  if (!/^\d{6}$/.test(cleanToken)) {
+    return {
+      ok: false,
+      account: null,
+      error: 'Enter the 6-digit numeric verification code from your email.',
+    };
   }
 
   if (!isSupabaseConfigured() || !supabase) {
@@ -304,7 +359,7 @@ export async function verifyPublicEmailOtp(params: {
     return {
       ok: false,
       account: null,
-      error: error?.message ?? 'Invalid or expired verification code.',
+      error: formatOtpVerifyError(error),
     };
   }
 
@@ -318,6 +373,19 @@ export async function verifyPublicEmailOtp(params: {
         'Email verified, but we could not load your account roles from the database. Please retry.',
       retryable: true,
     };
+  }
+
+  // Only signup passes fallbackName; sync full_name non-fatally after OTP confirmation.
+  const cleanFallbackName = params.fallbackName?.trim();
+  if (cleanFallbackName && cleanFallbackName.length >= 2) {
+    try {
+      const syncRes = await updateAuthenticatedUserProfile({ fullName: cleanFallbackName });
+      if (syncRes.ok && hydrated.account) {
+        hydrated.account = { ...hydrated.account, name: cleanFallbackName };
+      }
+    } catch {
+      // Non-fatal: verified OTP session remains valid even if profile-name sync fails.
+    }
   }
 
   if (!hydrated.account) {
@@ -365,7 +433,7 @@ export async function fetchAuthenticatedUserAccountResult(
     }
     authUser = sessionData.session.user;
   }
-  if (!authUser) {
+  if (!authUser || !authUser.email_confirmed_at) {
     return { status: 'unauthenticated', account: null, error: null };
   }
 
