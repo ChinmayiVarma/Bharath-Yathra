@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ArrowRight, Compass, RotateCcw, AlertCircle, AlertTriangle } from 'lucide-react';
 import type {
   AlertModerationHistoryEntry,
@@ -16,15 +16,22 @@ import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS } from './data/learning';
 import { fetchLearningContent } from './services/learningService';
 import { fetchApprovedDestinations } from './services/destinationService';
 import {
-  fetchAuthorizedSupabaseAdmin,
   signOutAdminFromSupabase,
 } from './services/adminAuthService';
+import {
+  applySignupPreservation,
+  fetchAuthenticatedUserAccountResult,
+  getDefaultRoleForAccount,
+  resolveDashboardGuard,
+  sanitizeLocalPrototypeAccount,
+  updateAuthenticatedUserProfile,
+  type SignupProfileHints,
+} from './services/publicAuthService';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import type {
   AppScreen,
   DestinationSubmission,
   GovtAdminRequest,
-  PrototypeAuthCredential,
   ReviewModerationHistoryEntry,
   ReviewSubmission,
   RoleCategory,
@@ -98,7 +105,6 @@ const STORAGE_DESTS = 'bharath_yathra_destinations_v3';
 const STORAGE_ALERTS = 'bharath_yathra_alerts_v3';
 const STORAGE_PROGRESS_BY_USER = 'bharath_yathra_progress_by_user_v3';
 const STORAGE_ACCOUNTS = 'bharath_yathra_accounts_v3';
-const STORAGE_CREDENTIALS = 'bharath_yathra_credentials_v3';
 const STORAGE_SESSION = 'bharath_yathra_session_user_id_v3';
 const STORAGE_SUBS = 'bharath_yathra_submissions_v3';
 const STORAGE_REVIEWS = 'bharath_yathra_reviews_v3';
@@ -108,7 +114,6 @@ const STORAGE_UI_STATE = 'bharath_yathra_ui_state_v1';
 // Legacy v2 keys used strictly for non-destructive one-time migration
 const LEGACY_PROGRESS_V2 = 'bharath_yathra_progress_v2';
 const LEGACY_ACCOUNTS_V2 = 'bharath_yathra_accounts_v2';
-const LEGACY_CREDENTIALS_V2 = 'bharath_yathra_credentials_v2';
 const LEGACY_DESTS_V2 = 'bharath_yathra_destinations_v2';
 const LEGACY_SUBS_V2 = 'bharath_yathra_submissions_v2';
 const LEGACY_REVIEWS_V2 = 'bharath_yathra_reviews_v2';
@@ -184,15 +189,6 @@ function isAccountItem(item: unknown): item is UserAccount {
     typeof item.name === 'string' &&
     isRecord(item.roles) &&
     isRecord(item.verifications)
-  );
-}
-
-function isCredentialItem(item: unknown): item is PrototypeAuthCredential {
-  return (
-    isRecord(item) &&
-    typeof item.accountId === 'string' &&
-    typeof item.email === 'string' &&
-    typeof item.passwordHash === 'string'
   );
 }
 
@@ -490,17 +486,9 @@ function loadInitialPrototypeState() {
   const accountsRes = safeLoadArrayRecovering(accountsKey, [] as UserAccount[], isAccountItem);
   if (accountsRes.warning) warnings.push(accountsRes.warning);
 
-  const credsKey = hasStorageKey(STORAGE_CREDENTIALS)
-    ? STORAGE_CREDENTIALS
-    : hasStorageKey(LEGACY_CREDENTIALS_V2)
-      ? LEGACY_CREDENTIALS_V2
-      : STORAGE_CREDENTIALS;
-  const credsRes = safeLoadArrayRecovering(
-    credsKey,
-    [] as PrototypeAuthCredential[],
-    isCredentialItem,
-  );
-  if (credsRes.warning) warnings.push(credsRes.warning);
+  // Ensure legacy localStorage credential keys are never retained
+  safeRemoveKey('bharath_yathra_credentials_v3');
+  safeRemoveKey('bharath_yathra_credentials_v2');
 
   const sessionRes = safeLoadJson<string | null>(STORAGE_SESSION, null, isStringOrNull);
   if (sessionRes.warning) warnings.push(sessionRes.warning);
@@ -512,13 +500,24 @@ function loadInitialPrototypeState() {
   );
   if (uiStateRes.warning) warnings.push(uiStateRes.warning);
 
-  const accounts = deduplicateById(accountsRes.value);
-  const initialUser: UserAccount | null = !sessionRes.value
+  const supabaseActive = isSupabaseConfigured();
+  const accounts = supabaseActive
+    ? []
+    : deduplicateById(accountsRes.value).map(sanitizeLocalPrototypeAccount);
+  const effectiveSessionId = supabaseActive
     ? null
-    : sessionRes.value === DEMO_SANDBOX_ADMIN.id
-      ? DEMO_SANDBOX_ADMIN
-      : accounts.find((a) => a.id === sessionRes.value) ?? null;
-  const restoredUiState = resolveRestoredUiState(uiStateRes.value, initialUser);
+    : sessionRes.value && sessionRes.value !== DEMO_SANDBOX_ADMIN.id
+      ? sessionRes.value
+      : null;
+  const initialUser: UserAccount | null = effectiveSessionId
+    ? accounts.find((a) => a.id === effectiveSessionId) ?? null
+    : null;
+  const restoredUiState = supabaseActive
+    ? {
+        screen: uiStateRes.value.screen,
+        activeRole: uiStateRes.value.activeRole,
+      }
+    : resolveRestoredUiState(uiStateRes.value, initialUser);
 
   const subsKey = hasStorageKey(STORAGE_SUBS)
     ? STORAGE_SUBS
@@ -557,8 +556,7 @@ function loadInitialPrototypeState() {
     ),
     progressByUser: normalizedProgressMap,
     accounts,
-    credentials: credsRes.value,
-    sessionUserId: sessionRes.value,
+    sessionUserId: effectiveSessionId,
     screen: restoredUiState.screen,
     activeRole: restoredUiState.activeRole,
     submissions: deduplicateById(
@@ -635,7 +633,7 @@ export function App() {
   const [screen, setScreen] = useState<AppScreen>(() => {
     const parsed = typeof window !== 'undefined' ? parseRouteHash(window.location.hash) : null;
     if (parsed) {
-      if (parsed.screen === 'dashboard' && !initialState.sessionUserId) {
+      if (parsed.screen === 'dashboard' && !isSupabaseConfigured() && !initialState.sessionUserId) {
         return 'home';
       }
       return parsed.screen;
@@ -659,9 +657,12 @@ export function App() {
     initialState.progressByUser,
   );
   const [accounts, setAccounts] = useState<UserAccount[]>(initialState.accounts);
-  const [credentials, setCredentials] = useState<PrototypeAuthCredential[]>(initialState.credentials);
   const [sessionUserId, setSessionUserId] = useState<string | null>(initialState.sessionUserId);
   const [supabaseAdminAccount, setSupabaseAdminAccount] = useState<UserAccount | null>(null);
+  const [authHydrating, setAuthHydrating] = useState<boolean>(() => isSupabaseConfigured());
+  const [authHydrationError, setAuthHydrationError] = useState<string | null>(null);
+  const [retryAuthTick, setRetryAuthTick] = useState(0);
+  const pendingSignupRef = useRef<{ userId: string; hints: SignupProfileHints } | null>(null);
   const [adminLoginOpen, setAdminLoginOpen] = useState(false);
   const [submissions, setSubmissions] = useState<DestinationSubmission[]>(initialState.submissions);
   const [reviews, setReviews] = useState<ReviewSubmission[]>(initialState.reviews);
@@ -713,11 +714,10 @@ export function App() {
   }, []);
 
   const currentUser = useMemo<UserAccount | null>(() => {
-    if (!sessionUserId) return null;
-    if (supabaseAdminAccount && sessionUserId === supabaseAdminAccount.id) {
+    if (isSupabaseConfigured()) {
       return supabaseAdminAccount;
     }
-    if (sessionUserId === DEMO_SANDBOX_ADMIN.id) return DEMO_SANDBOX_ADMIN;
+    if (!sessionUserId || sessionUserId === DEMO_SANDBOX_ADMIN.id) return null;
     return accounts.find((a) => a.id === sessionUserId) ?? null;
   }, [accounts, sessionUserId, supabaseAdminAccount]);
 
@@ -778,9 +778,6 @@ export function App() {
     saveKeyOrReport(STORAGE_ACCOUNTS, accounts);
   }, [accounts]);
   useEffect(() => {
-    saveKeyOrReport(STORAGE_CREDENTIALS, credentials);
-  }, [credentials]);
-  useEffect(() => {
     if (sessionUserId) saveKeyOrReport(STORAGE_SESSION, sessionUserId);
     else safeRemoveKey(STORAGE_SESSION);
   }, [sessionUserId]);
@@ -797,74 +794,126 @@ export function App() {
     saveKeyOrReport(STORAGE_UI_STATE, { screen, activeRole });
   }, [screen, activeRole]);
 
-  // Sync authenticated Supabase Admin / Moderator session & verify backend roles on load/auth change
+  // Sync authenticated Supabase user (public or admin) & verify backend roles on load/auth change
   useEffect(() => {
     if (!isSupabaseConfigured() || !supabase) return;
     let active = true;
+    let requestSeq = 0;
+    let pendingTimer: number | null = null;
 
-    const syncAdminSession = async () => {
-      const res = await fetchAuthorizedSupabaseAdmin();
-      if (!active) return;
-      if (res.ok && res.account) {
-        setSupabaseAdminAccount(res.account);
-        setSessionUserId(res.account.id);
-      } else {
-        setSupabaseAdminAccount((prev) => {
-          if (prev) {
-            setSessionUserId((currId) => (currId === prev.id ? null : currId));
-          }
-          return null;
-        });
+    const clearPendingTimer = () => {
+      if (pendingTimer !== null) {
+        window.clearTimeout(pendingTimer);
+        pendingTimer = null;
       }
     };
 
-    void syncAdminSession();
+    const clearSupabaseSession = () => {
+      setSupabaseAdminAccount((prev) => {
+        if (prev) {
+          setSessionUserId((currId) => (currId === prev.id ? null : currId));
+        }
+        return null;
+      });
+    };
 
-    const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') {
-        setSupabaseAdminAccount((prev) => {
-          if (prev) {
-            setSessionUserId((currId) => (currId === prev.id ? null : currId));
-          }
-          return null;
-        });
+    const hydrateUser = async (
+      authUser: Parameters<typeof fetchAuthenticatedUserAccountResult>[1],
+      seq: number,
+    ) => {
+      setAuthHydrating(true);
+      const res = await fetchAuthenticatedUserAccountResult(undefined, authUser);
+      if (!active || seq !== requestSeq) return;
+
+      if (res.status === 'ok' && res.account) {
+        const pending = pendingSignupRef.current;
+        const isPendingMatch = pending && pending.userId === res.account.id;
+        const merged = isPendingMatch
+          ? applySignupPreservation(res.account, pending.hints, true)
+          : res.account;
+        setAuthHydrationError(null);
+        setSupabaseAdminAccount(merged);
+        setSessionUserId(merged.id);
+      } else if (res.status === 'error') {
+        setAuthHydrationError(
+          res.error ?? 'Unable to load your account roles from the database. Please retry.',
+        );
+      } else {
+        setAuthHydrationError(null);
+        clearSupabaseSession();
+      }
+      setAuthHydrating(false);
+    };
+
+    const initialSeq = ++requestSeq;
+    void hydrateUser(undefined, initialSeq);
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+
+      if (event === 'SIGNED_OUT' || !session?.user) {
+        requestSeq += 1;
+        clearPendingTimer();
+        pendingSignupRef.current = null;
+        setAuthHydrationError(null);
+        setAuthHydrating(false);
+        clearSupabaseSession();
         return;
       }
+
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
-        void syncAdminSession();
+        const nextSeq = ++requestSeq;
+        const sessionUser = session.user;
+        clearPendingTimer();
+        // Defer DB queries outside onAuthStateChange to avoid Supabase v2 auth lock deadlocks
+        pendingTimer = window.setTimeout(() => {
+          pendingTimer = null;
+          if (!active || nextSeq !== requestSeq) return;
+          void hydrateUser(sessionUser, nextSeq);
+        }, 0);
       }
     });
 
     return () => {
       active = false;
+      requestSeq += 1;
+      clearPendingTimer();
       authSub.subscription.unsubscribe();
     };
-  }, []);
+  }, [retryAuthTick]);
 
-  // Clear stale session ID if non-sandbox, non-Supabase account no longer exists
+  // Clear stale session ID only after auth hydration has completed
   useEffect(() => {
+    if (authHydrating) return;
+    if (isSupabaseConfigured()) {
+      if (sessionUserId && sessionUserId !== supabaseAdminAccount?.id) {
+        setSessionUserId(supabaseAdminAccount?.id ?? null);
+      }
+      return;
+    }
     if (
       sessionUserId &&
-      sessionUserId !== DEMO_SANDBOX_ADMIN.id &&
-      sessionUserId !== supabaseAdminAccount?.id &&
-      !accounts.some((a) => a.id === sessionUserId)
+      (sessionUserId === DEMO_SANDBOX_ADMIN.id || !accounts.some((a) => a.id === sessionUserId))
     ) {
       setSessionUserId(null);
     }
-  }, [sessionUserId, accounts, supabaseAdminAccount]);
+  }, [authHydrating, sessionUserId, accounts, supabaseAdminAccount]);
 
-  // Guard active role if user signs out or permissions change
+  // Guard active role only after Supabase auth hydration completes
   useEffect(() => {
-    if (screen === 'dashboard') {
-      if (!currentUser) {
-        setScreen('home');
-        return;
-      }
-      if (!canAccessDashboardRole(currentUser, activeRole)) {
-        setActiveRole('traveller');
-      }
+    if (authHydrating || authHydrationError) return;
+    const guard = resolveDashboardGuard({
+      screen,
+      activeRole,
+      authHydrating,
+      currentUser,
+    });
+    if (guard.action === 'redirect_home') {
+      setScreen('home');
+    } else if (guard.action === 'fallback_role' && guard.nextRole) {
+      setActiveRole(guard.nextRole);
     }
-  }, [screen, currentUser, activeRole]);
+  }, [screen, currentUser, activeRole, authHydrating, authHydrationError]);
 
   const showNotice = (tone: 'info' | 'success' | 'error', text: string) => {
     setBannerNotice({ tone, text });
@@ -929,7 +978,41 @@ export function App() {
 
   const updateCurrentUser = (updater: (user: UserAccount) => UserAccount) => {
     if (!sessionUserId || sessionUserId === DEMO_SANDBOX_ADMIN.id) return;
-    setAccounts((prev) => prev.map((a) => (a.id === sessionUserId ? updater(a) : a)));
+
+    if (isSupabaseConfigured()) {
+      setSupabaseAdminAccount((prev) => {
+        if (!prev || prev.id !== sessionUserId) return prev;
+        const next = updater(prev);
+        // Never allow frontend updates to modify privileged roles or jurisdiction
+        const safeNext: UserAccount = {
+          ...prev,
+          name: next.name,
+          age: next.age,
+          phone: next.phone,
+        };
+        if (
+          safeNext.name !== prev.name ||
+          safeNext.age !== prev.age ||
+          safeNext.phone !== prev.phone
+        ) {
+          void updateAuthenticatedUserProfile({
+            fullName: safeNext.name,
+            age: safeNext.age,
+            phone: safeNext.phone,
+          }).then((res) => {
+            if (!res.ok) {
+              showNotice('error', res.error ?? 'Could not save profile changes.');
+            }
+          });
+        }
+        return safeNext;
+      });
+      return;
+    }
+
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === sessionUserId ? sanitizeLocalPrototypeAccount(updater(a)) : a)),
+    );
   };
 
   const buildNextProgressMap = (
@@ -991,15 +1074,11 @@ export function App() {
     }
 
     if (category === 'student') {
-      if (!currentUser.verifications.emailVerified) {
-        setVerificationFlow('email_otp');
-      } else {
-        setRoleHubOpen(true);
-        showNotice(
-          'info',
-          'Activate Basic Student from Role Hub, or verify your school/college details to unlock Student access.',
-        );
-      }
+      setRoleHubOpen(true);
+      showNotice(
+        'info',
+        'Activate Basic Student from Role Hub, or verify your school/college details to unlock Student access.',
+      );
       return;
     }
 
@@ -1017,143 +1096,80 @@ export function App() {
     }
   };
 
-  const handleRegisterAccount = (
+  const handlePublicAuthSuccess = (
     account: UserAccount,
-    credential: PrototypeAuthCredential,
+    isNewRegistration: boolean,
     targetRole: RoleCategory | null,
   ) => {
-    // Defense in depth: newly registered accounts can NEVER self-assign admin roles
-    const safeAccount: UserAccount = {
-      ...account,
-      roles: {
-        ...account.roles,
-        admin: 'none',
-      },
-      govtJurisdiction: undefined,
-    };
+    // Defense in depth: public OTP registration/login never auto-grants restricted roles
+    const safeAccount: UserAccount = isNewRegistration
+      ? {
+          ...account,
+          roles: {
+            student: 'none',
+            traveller: 'general',
+            contributor: false,
+            reviewer: 'none',
+            admin: 'none',
+          },
+          govtJurisdiction: undefined,
+        }
+      : account;
 
-    setAccounts((prev) => [safeAccount, ...prev]);
-    setCredentials((prev) => [credential, ...prev]);
-    setProgressByUser((prev) => ({
-      ...prev,
-      [safeAccount.id]: normalizeLoadedProgress(DEFAULT_PROGRESS),
-    }));
+    if (isNewRegistration) {
+      pendingSignupRef.current = {
+        userId: safeAccount.id,
+        hints: {
+          name: safeAccount.name,
+          age: safeAccount.age,
+          phone: safeAccount.phone,
+        },
+      };
+    } else {
+      pendingSignupRef.current = null;
+    }
+
+    setAuthHydrationError(null);
+    setAuthHydrating(false);
+    setSupabaseAdminAccount(safeAccount);
+    setProgressByUser((prev) =>
+      prev[safeAccount.id]
+        ? prev
+        : { ...prev, [safeAccount.id]: normalizeLoadedProgress(DEFAULT_PROGRESS) },
+    );
     setSavedOnly(false);
     setSessionUserId(safeAccount.id);
-
-    // If an unlinked Pending Approval Govt Admin request exists for this verified email,
-    // link its userId strictly as Pending Approval — NEVER auto-grant admin permissions.
-    let linkedGovtPending = false;
-    setGovtRequests((prev) =>
-      prev.map((req) => {
-        if (
-          req.userId === null &&
-          req.status === 'Pending Approval' &&
-          req.officialEmail.toLowerCase() === safeAccount.email.toLowerCase()
-        ) {
-          linkedGovtPending = true;
-          return { ...req, userId: safeAccount.id };
-        }
-        return req;
-      }),
-    );
-
-    if (linkedGovtPending) {
-      setAccounts((prev) =>
-        prev.map((a) =>
-          a.id === safeAccount.id
-            ? { ...a, roles: { ...a.roles, admin: 'govt_pending' } }
-            : a,
-        ),
-      );
-      showNotice(
-        'info',
-        'Account created and linked to your pending Government Admin request. A Super Admin must still explicitly approve it.',
-      );
-    }
-
-    if (targetRole === 'contributor' && !safeAccount.roles.contributor) {
-      setActiveRole('traveller');
-      navigateScreen('dashboard');
-      setVerificationFlow('contributor_face_auth');
-      return;
-    }
-
-    if (targetRole === 'reviewer' && safeAccount.roles.reviewer === 'none') {
-      setActiveRole('traveller');
-      navigateScreen('dashboard');
-      setRoleHubOpen(true);
-      return;
-    }
-
-    if (targetRole && canAccessDashboardRole(safeAccount, targetRole)) {
-      setActiveRole(targetRole);
-      navigateScreen('dashboard');
-      return;
-    }
-
-    setActiveRole('traveller');
-    navigateScreen('dashboard');
-  };
-
-  const handleLoginSuccess = (account: UserAccount, targetRole: RoleCategory | null) => {
-    setSavedOnly(false);
-    setSessionUserId(account.id);
     setBannerNotice(null);
 
-    if (targetRole === 'admin') {
-      if (isAuthorizedAdmin(account)) {
-        setActiveRole('admin');
-        navigateScreen('dashboard');
-      } else {
-        setActiveRole('traveller');
-        navigateScreen('dashboard');
-        showNotice(
-          'error',
-          'Signed in, but this account does not hold Super Admin or approved Government Admin permissions.',
-        );
-      }
+    if (targetRole && canAccessDashboardRole(safeAccount, targetRole)) {
+      navigateScreen('dashboard', targetRole);
       return;
     }
 
-    if (targetRole && canAccessDashboardRole(account, targetRole)) {
-      setActiveRole(targetRole);
-      navigateScreen('dashboard');
+    if (targetRole === 'student') {
+      navigateScreen('learn');
+      showNotice(
+        'success',
+        `Welcome, ${safeAccount.name}. Your email is verified with the default Traveller role; explore the Student Learning Portal or activate Student perks in Role Hub.`,
+      );
       return;
     }
 
-    const defaultRole: RoleCategory = isAuthorizedAdmin(account)
-      ? 'admin'
-      : account.roles.contributor
-        ? 'contributor'
-        : account.roles.reviewer !== 'none'
-          ? 'reviewer'
-          : account.roles.student !== 'none'
-            ? 'student'
-            : 'traveller';
+    const defaultRole = getDefaultRoleForAccount(safeAccount);
+    navigateScreen('dashboard', defaultRole);
 
-    setActiveRole(defaultRole);
-    navigateScreen('dashboard');
-
-    if (targetRole && !canAccessDashboardRole(account, targetRole)) {
+    if (targetRole && !canAccessDashboardRole(safeAccount, targetRole)) {
       setRoleHubOpen(true);
       showNotice(
         'info',
-        `Complete the ${targetRole} verification requirements to unlock that workspace.`,
+        `Signed in with the default Traveller role. Complete ${targetRole} verification to unlock that workspace.`,
+      );
+    } else if (isNewRegistration) {
+      showNotice(
+        'success',
+        `Email verified. Welcome to Bharat Yathra, ${safeAccount.name} (Traveller).`,
       );
     }
-  };
-
-  const handleEnterDemoAdminSandbox = () => {
-    setSavedOnly(false);
-    setSessionUserId(DEMO_SANDBOX_ADMIN.id);
-    setActiveRole('admin');
-    setAuthModal((prev) => ({ ...prev, open: false }));
-    navigateScreen('dashboard');
-    showNotice(
-      'info',
-      'Entered Demo Moderator Sandbox (local prototype only — NOT real authentication or backend admin privilege).',
-    );
   };
 
   const handleApplyVerification = (
@@ -1161,7 +1177,14 @@ export function App() {
     nextRole?: 'student' | 'traveller' | 'contributor' | 'reviewer',
   ) => {
     if (!currentUser || currentUser.isDemo) {
-      showNotice('error', 'Sign in with a personal prototype account to update simulated verifications.');
+      showNotice('error', 'Sign in with a personal account to update profile verifications.');
+      return;
+    }
+    if (currentUser.authProvider === 'supabase') {
+      showNotice(
+        'info',
+        'Role upgrades (Contributor, Reviewer, Admin) require backend verification and approval in Supabase.',
+      );
       return;
     }
     updateCurrentUser(updater);
@@ -1236,6 +1259,9 @@ export function App() {
   };
 
   const handleLogout = () => {
+    pendingSignupRef.current = null;
+    setAuthHydrationError(null);
+    setAuthHydrating(false);
     setSupabaseAdminAccount(null);
     void signOutAdminFromSupabase();
     setSessionUserId(null);
@@ -1252,7 +1278,6 @@ export function App() {
       STORAGE_ALERTS,
       STORAGE_PROGRESS_BY_USER,
       STORAGE_ACCOUNTS,
-      STORAGE_CREDENTIALS,
       STORAGE_SESSION,
       STORAGE_SUBS,
       STORAGE_REVIEWS,
@@ -1264,7 +1289,6 @@ export function App() {
     setAlerts(INITIAL_SAFETY_ALERTS);
     setProgressByUser({});
     setAccounts([]);
-    setCredentials([]);
     setSessionUserId(null);
     setSubmissions(INITIAL_SUBMISSIONS);
     setReviews(INITIAL_REVIEWS);
@@ -2408,6 +2432,32 @@ export function App() {
         />
       )}
 
+      {/* Auth hydration error banner with safe retry (never pretends incomplete account is hydrated) */}
+      {authHydrationError && (
+        <div
+          role="alert"
+          className="border-b border-[#8C2D2D]/25 bg-[#8C2D2D]/10 px-6 py-2.5 text-xs text-[#8C2D2D]"
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 sm:px-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{authHydrationError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthHydrationError(null);
+                setAuthHydrating(true);
+                setRetryAuthTick((t) => t + 1);
+              }}
+              className="shrink-0 rounded-md bg-[#8C2D2D] px-3 py-1 text-xs font-medium text-[#FAF8F4] hover:bg-[#742222]"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Storage recovery warning banner (surfaces corrupted/skipped records honestly) */}
       {storageWarnings.length > 0 && (
         <div
@@ -2542,6 +2592,15 @@ export function App() {
             onAnswerQuestion={handleAnswerQuestion}
             onReviewFlashcard={handleReviewFlashcard}
           />
+        )}
+
+        {screen === 'dashboard' && authHydrating && !currentUser && (
+          <div className="mx-auto max-w-3xl px-6 py-16 text-center">
+            <p className="font-serif text-xl text-[#1C1917]">Restoring your session…</p>
+            <p className="mt-2 text-sm text-[#57534E]">
+              Verifying your account profile and assigned roles.
+            </p>
+          </div>
         )}
 
         {screen === 'dashboard' && currentUser && (
@@ -2781,12 +2840,8 @@ export function App() {
         isOpen={authModal.open}
         initialMode={authModal.mode}
         targetRole={authModal.targetRole}
-        accounts={accounts}
-        credentials={credentials}
         onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
-        onRegisterAccount={handleRegisterAccount}
-        onLoginSuccess={handleLoginSuccess}
-        onEnterDemoAdminSandbox={handleEnterDemoAdminSandbox}
+        onAuthSuccess={handlePublicAuthSuccess}
         onRequestGovtAdmin={handleRequestGovtAdmin}
       />
 
@@ -2815,8 +2870,12 @@ export function App() {
         }}
         onStartVerification={setVerificationFlow}
         onActivateBasicStudent={() => {
-          if (!currentUser || !currentUser.verifications.emailVerified) {
-            setVerificationFlow('email_otp');
+          if (!currentUser) return;
+          if (currentUser.authProvider === 'supabase') {
+            showNotice(
+              'info',
+              'Student role upgrades require backend verification; explore the Learn tab freely as a Traveller.',
+            );
             return;
           }
           updateCurrentUser((u) => ({
@@ -2828,8 +2887,15 @@ export function App() {
         }}
         onActivateBasicReviewer={() => {
           if (!currentUser) return;
-          if (!currentUser.verifications.emailVerified || !currentUser.verifications.phoneVerified) {
-            setVerificationFlow('email_otp');
+          if (currentUser.authProvider === 'supabase') {
+            showNotice(
+              'info',
+              'Reviewer privileges require backend approval and cannot be self-activated.',
+            );
+            return;
+          }
+          if (!currentUser.verifications.phoneVerified) {
+            setVerificationFlow('phone_otp');
             return;
           }
           updateCurrentUser((u) => ({

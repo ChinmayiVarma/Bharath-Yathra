@@ -46,7 +46,7 @@ describe('destinationService (src/services/destinationService.ts)', () => {
       longitude: '78.2856',
       nearest_transit: 'Muddanuru Railway',
       image_url: null,
-      status: 'approved',
+      verification_status: 'approved',
     });
 
     expect(withCoords.coordinates).toEqual({ lat: 14.8152, lon: 78.2856 });
@@ -66,7 +66,7 @@ describe('destinationService (src/services/destinationService.ts)', () => {
       longitude: null,
       nearest_transit: null,
       image_url: null,
-      status: 'approved',
+      verification_status: 'sample',
     });
 
     expect(toLngLat(withoutCoords)).toBeNull();

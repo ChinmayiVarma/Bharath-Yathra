@@ -15,7 +15,9 @@ export interface DbDestinationRow {
   longitude: number | string | null;
   nearest_transit: string | null;
   image_url: string | null;
-  status: string | null;
+  verification_status?: string | null;
+  safety_status?: string | null;
+  status?: string | null;
 }
 
 export interface DestinationsFetchResult {
@@ -136,6 +138,10 @@ export function mapDestinationRow(row: DbDestinationRow): Destination {
   const lat = hasDbCoords ? (dbLat as number) : Number.NaN;
   const lon = hasDbCoords ? (dbLon as number) : Number.NaN;
 
+  const rawVerification = (row.verification_status ?? row.status ?? '').trim().toLowerCase();
+  const isSampleRecord = rawVerification === 'sample' || (seed?.isSampleData ?? false);
+  const isSafetyVerified = (row.safety_status ?? '').trim().toLowerCase() === 'verified';
+
   return {
     id: seed?.id ?? `db-${row.id}`,
     name: row.name,
@@ -158,9 +164,9 @@ export function mapDestinationRow(row: DbDestinationRow): Destination {
     imageCaption: seed?.imageCaption ?? row.name,
     verifications: seed?.verifications ?? 0,
     contributor: seed?.contributor ?? 'Bharat Yathra Catalog',
-    isSampleData: seed?.isSampleData ?? false,
+    isSampleData: isSampleRecord,
     safety: seed?.safety ?? {
-      safetyVerified: false,
+      safetyVerified: isSafetyVerified,
       overall: null,
       tier: 'Unverified',
       daylight: null,
@@ -193,9 +199,9 @@ export async function fetchApprovedDestinations(): Promise<DestinationsFetchResu
     const { data, error } = await supabase
       .from('destinations')
       .select(
-        'id, name, state, district, category, terrain, description, history, latitude, longitude, nearest_transit, image_url, status',
+        'id, name, state, district, category, terrain, description, history, latitude, longitude, nearest_transit, image_url, verification_status, safety_status',
       )
-      .ilike('status', 'approved')
+      .in('verification_status', ['approved', 'sample'])
       .order('id', { ascending: true });
 
     if (error) {

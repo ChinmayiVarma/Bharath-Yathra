@@ -47,17 +47,14 @@ export function RoleHubModal({
             : 'Complete simulated email verification to unlock Basic Student.',
       primaryActionLabel:
         user.roles.student === 'none'
-          ? v.emailVerified
-            ? 'Activate Basic Student'
-            : 'Verify Email (Sim)'
+          ? 'Activate Basic Student'
           : user.roles.student === 'basic'
             ? 'Upgrade to Verified'
             : 'Open Dashboard',
       onAction: () => {
         onClose();
         if (user.roles.student === 'none') {
-          if (v.emailVerified) onActivateBasicStudent();
-          else onStartVerification('email_otp');
+          onActivateBasicStudent();
         } else if (user.roles.student === 'basic') {
           onStartVerification('student_institutional');
         } else {

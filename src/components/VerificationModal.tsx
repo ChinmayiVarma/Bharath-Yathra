@@ -2,10 +2,8 @@ import { useEffect, useState } from 'react';
 import { X, Loader2, CheckCircle2, ShieldAlert, Info } from 'lucide-react';
 import type { UserAccount, VerificationFlowKind } from '../types/rbac';
 import {
-  DEMO_EMAIL_OTP,
   DEMO_PHONE_OTP,
   isValidPhone,
-  simulateEmailOtpVerification,
   simulateFaceAuthVerification,
   simulateIdentityVerification,
   simulatePhoneOtpVerification,
@@ -79,30 +77,11 @@ export function VerificationModal({
 
   const isFlowAlreadyDone =
     !successMsg &&
-    ((flow === 'email_otp' && user.verifications.emailVerified) ||
-      (flow === 'phone_otp' && user.verifications.phoneVerified) ||
+    ((flow === 'phone_otp' && user.verifications.phoneVerified) ||
       (flow === 'student_institutional' && user.roles.student === 'verified') ||
       (flow === 'identity_visitor' && user.roles.traveller === 'verified') ||
       (flow === 'contributor_face_auth' && user.roles.contributor) ||
       (flow === 'reviewer_verified' && user.roles.reviewer === 'verified'));
-
-  const handleEmailVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
-    const res = await simulateEmailOtpVerification(user.email, otp);
-    setLoading(false);
-    if (!res.success) return setError(res.message);
-    onApplyVerification((u) => ({
-      ...u,
-      verifications: {
-        ...u.verifications,
-        emailVerified: true,
-        emailVerifiedAt: `${res.completedAt} (simulated)`,
-      },
-    }));
-    setSuccessMsg(`${res.message} Reference: ${res.referenceId}`);
-  };
 
   const handlePhoneVerify = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -317,7 +296,6 @@ export function VerificationModal({
   };
 
   const TITLES: Record<VerificationFlowKind, string> = {
-    email_otp: 'Simulated Email Verification',
     phone_otp: 'Simulated Phone Verification',
     student_institutional: 'Simulated Student Verification',
     identity_visitor: 'Simulated Visitor Identity Check',
@@ -412,33 +390,6 @@ export function VerificationModal({
           </div>
         ) : (
           <div className="mt-5">
-            {flow === 'email_otp' && (
-              <form onSubmit={handleEmailVerify} className="space-y-4">
-                <p className="text-sm text-[#57534E]">
-                  Simulated code for <strong>{user.email}</strong>:{' '}
-                  <code className="font-mono font-semibold text-[#1C1917]">{DEMO_EMAIL_OTP}</code>
-                </p>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  required
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="Enter 6-digit code"
-                  className="w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-center font-mono text-lg tracking-[0.2em]"
-                />
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4]"
-                >
-                  {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Run Simulated Email Check
-                </button>
-              </form>
-            )}
-
             {flow === 'phone_otp' && (
               <form onSubmit={handlePhoneVerify} className="space-y-4">
                 <label className="block text-sm">

@@ -1,0 +1,504 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  applySignupPreservation,
+  buildDefaultTravellerAccount,
+  extractSafeSignupMetadata,
+  getDefaultRoleForAccount,
+  resolveDashboardGuard,
+  sanitizeLocalPrototypeAccount,
+} from '../services/publicAuthService';
+import {
+  clearOtpCooldownsForTest,
+  getOtpCooldownRemaining,
+  setOtpCooldown,
+} from '../components/AuthModal';
+import type { UserAccount } from '../types/rbac';
+
+function createMockSupabase(options?: {
+  signInWithOtp?: ReturnType<typeof vi.fn>;
+  verifyOtp?: ReturnType<typeof vi.fn>;
+  getSession?: ReturnType<typeof vi.fn>;
+  updateUser?: ReturnType<typeof vi.fn>;
+  profileResult?: { data: unknown; error: unknown };
+  profileUpdateResult?: { error: unknown };
+  rolesResult?: { data: unknown; error: unknown };
+}) {
+  const signInWithOtp = options?.signInWithOtp ?? vi.fn().mockResolvedValue({ error: null });
+  const verifyOtp =
+    options?.verifyOtp ??
+    vi.fn().mockResolvedValue({
+      data: {
+        user: {
+          id: 'uid-100',
+          email: 'traveller@example.com',
+          created_at: '2026-06-01T00:00:00Z',
+          user_metadata: { full_name: 'Asha', age: 24, phone: '+91 98480 12345' },
+        },
+      },
+      error: null,
+    });
+  const getSession =
+    options?.getSession ??
+    vi.fn().mockResolvedValue({ data: { session: null }, error: null });
+  const updateUser = options?.updateUser ?? vi.fn().mockResolvedValue({ error: null });
+
+  const profileResult = options?.profileResult ?? {
+    data: {
+      id: 'uid-100',
+      full_name: 'Asha',
+      email: 'traveller@example.com',
+      is_identity_verified: false,
+      jurisdiction_state: null,
+      created_at: '2026-06-01T00:00:00Z',
+    },
+    error: null,
+  };
+  const profileUpdateResult = options?.profileUpdateResult ?? { error: null };
+  const rolesResult = options?.rolesResult ?? {
+    data: [{ roles: { role_name: 'traveller' } }],
+    error: null,
+  };
+
+  const from = vi.fn((table: string) => {
+    if (table === 'profiles') {
+      return {
+        select: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            maybeSingle: vi.fn().mockResolvedValue(profileResult),
+          })),
+        })),
+        update: vi.fn(() => ({
+          eq: vi.fn().mockResolvedValue(profileUpdateResult),
+        })),
+      };
+    }
+    if (table === 'user_roles') {
+      return {
+        select: vi.fn(() => ({
+          eq: vi.fn().mockResolvedValue(rolesResult),
+        })),
+      };
+    }
+    throw new Error(`Unexpected table: ${table}`);
+  });
+
+  return {
+    auth: {
+      signInWithOtp,
+      verifyOtp,
+      getSession,
+      updateUser,
+    },
+    from,
+  };
+}
+
+describe('publicAuthService (src/services/publicAuthService.ts)', () => {
+  afterEach(() => {
+    clearOtpCooldownsForTest();
+    vi.unstubAllEnvs();
+    vi.doUnmock('../lib/supabase');
+    vi.resetModules();
+  });
+
+  it('rejects OTP send and verify cleanly when Supabase is unconfigured', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
+    vi.resetModules();
+
+    const { sendPublicEmailOtp, verifyPublicEmailOtp } = await import(
+      '../services/publicAuthService'
+    );
+
+    const sendRes = await sendPublicEmailOtp({
+      email: 'traveller@example.com',
+      mode: 'signup',
+      fullName: 'Asha',
+    });
+    expect(sendRes.ok).toBe(false);
+    expect(sendRes.error).toMatch(/Supabase Auth is not configured/i);
+
+    const verifyRes = await verifyPublicEmailOtp({
+      email: 'traveller@example.com',
+      token: '123456',
+    });
+    expect(verifyRes.ok).toBe(false);
+    expect(verifyRes.error).toMatch(/Supabase Auth is not configured/i);
+  });
+
+  it('validates email and OTP format before contacting Supabase', async () => {
+    const { sendPublicEmailOtp, verifyPublicEmailOtp } = await import(
+      '../services/publicAuthService'
+    );
+
+    const badEmail = await sendPublicEmailOtp({ email: 'invalid', mode: 'login' });
+    expect(badEmail.ok).toBe(false);
+    expect(badEmail.error).toMatch(/valid email/i);
+
+    const badOtp = await verifyPublicEmailOtp({
+      email: 'user@example.com',
+      token: 'abc',
+    });
+    expect(badOtp.ok).toBe(false);
+    expect(badOtp.error).toMatch(/numeric verification code/i);
+  });
+
+  it('sends registration OTP with shouldCreateUser: true and safe signup metadata', async () => {
+    const mockClient = createMockSupabase();
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { sendPublicEmailOtp } = await import('../services/publicAuthService');
+    const res = await sendPublicEmailOtp({
+      email: '  Asha@Example.com ',
+      mode: 'signup',
+      fullName: '  Asha Rao  ',
+      age: 22,
+      phone: '+91 98480 12345',
+    });
+
+    expect(res).toEqual({ ok: true, error: null });
+    expect(mockClient.auth.signInWithOtp).toHaveBeenCalledWith({
+      email: 'asha@example.com',
+      options: {
+        shouldCreateUser: true,
+        data: { full_name: 'Asha Rao', age: 22, phone: '+91 98480 12345' },
+      },
+    });
+  });
+
+  it('sends login OTP with shouldCreateUser: false and maps missing-account errors', async () => {
+    const signInWithOtp = vi
+      .fn()
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: { message: 'Signups not allowed for otp' } });
+
+    const mockClient = createMockSupabase({ signInWithOtp });
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { sendPublicEmailOtp } = await import('../services/publicAuthService');
+
+    const okRes = await sendPublicEmailOtp({
+      email: 'Existing@Example.com',
+      mode: 'login',
+    });
+    expect(okRes).toEqual({ ok: true, error: null });
+    expect(signInWithOtp).toHaveBeenNthCalledWith(1, {
+      email: 'existing@example.com',
+      options: {
+        shouldCreateUser: false,
+        data: undefined,
+      },
+    });
+
+    const missingRes = await sendPublicEmailOtp({
+      email: 'unknown@example.com',
+      mode: 'login',
+    });
+    expect(missingRes.ok).toBe(false);
+    expect(missingRes.error).toMatch(/No account was found/i);
+  });
+
+  it('verifies email OTP with type "email", preserves signup age/phone, and defaults to traveller role', async () => {
+    const mockClient = createMockSupabase({
+      rolesResult: { data: [], error: null },
+    });
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { verifyPublicEmailOtp } = await import('../services/publicAuthService');
+    const res = await verifyPublicEmailOtp({
+      email: 'Traveller@Example.com',
+      token: '123456',
+      fallbackName: 'Asha',
+    });
+
+    expect(mockClient.auth.verifyOtp).toHaveBeenCalledWith({
+      email: 'traveller@example.com',
+      token: '123456',
+      type: 'email',
+    });
+    expect(res.ok).toBe(true);
+    expect(res.error).toBeNull();
+    expect(res.account?.id).toBe('uid-100');
+    expect(res.account?.name).toBe('Asha');
+    expect(res.account?.age).toBe(24);
+    expect(res.account?.phone).toBe('+91 98480 12345');
+    expect(res.account?.authProvider).toBe('supabase');
+    expect(res.account?.roles).toEqual({
+      student: 'none',
+      traveller: 'general',
+      contributor: false,
+      reviewer: 'none',
+      admin: 'none',
+    });
+  });
+
+  it('returns an error when Supabase OTP verification fails', async () => {
+    const verifyOtp = vi.fn().mockResolvedValue({
+      data: { user: null },
+      error: { message: 'Token has expired or is invalid' },
+    });
+    const mockClient = createMockSupabase({ verifyOtp });
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { verifyPublicEmailOtp } = await import('../services/publicAuthService');
+    const res = await verifyPublicEmailOtp({
+      email: 'traveller@example.com',
+      token: '999999',
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.account).toBeNull();
+    expect(res.error).toBe('Token has expired or is invalid');
+  });
+
+  it('distinguishes database role-query failures from genuine traveller accounts and allows retry', async () => {
+    const mockClient = createMockSupabase({
+      profileResult: { data: null, error: { message: 'Database timeout' } },
+      rolesResult: { data: null, error: { message: 'Database timeout' } },
+    });
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { fetchAuthenticatedUserAccountResult, verifyPublicEmailOtp } = await import(
+      '../services/publicAuthService'
+    );
+
+    const verifyRes = await verifyPublicEmailOtp({
+      email: 'traveller@example.com',
+      token: '123456',
+    });
+    expect(verifyRes.ok).toBe(false);
+    expect(verifyRes.account).toBeNull();
+    expect(verifyRes.retryable).toBe(true);
+    expect(verifyRes.error).toMatch(/Unable to load your profile and roles/i);
+
+    const authResult = await fetchAuthenticatedUserAccountResult(undefined, {
+      id: 'uid-100',
+      email: 'traveller@example.com',
+    } as never);
+    expect(authResult.status).toBe('error');
+    expect(authResult.account).toBeNull();
+  });
+
+  it('hydrates assigned backend roles when present in user_roles', async () => {
+    const mockClient = createMockSupabase({
+      rolesResult: {
+        data: [{ roles: { role_name: 'reviewer' } }],
+        error: null,
+      },
+    });
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { verifyPublicEmailOtp, getDefaultRoleForAccount: getRole } = await import(
+      '../services/publicAuthService'
+    );
+    const res = await verifyPublicEmailOtp({
+      email: 'reviewer@example.com',
+      token: '123456',
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.account?.roles.reviewer).toBe('verified');
+    expect(res.account?.roles.admin).toBe('none');
+    expect(res.account && getRole(res.account)).toBe('reviewer');
+  });
+
+  it('strips forged privileged roles from localStorage prototype accounts', () => {
+    const tampered: UserAccount = {
+      id: 'local-1',
+      name: 'Tampered User',
+      email: 'tampered@example.com',
+      createdAt: '2026-01-01T00:00:00Z',
+      isDemo: true,
+      govtJurisdiction: 'Andhra Pradesh',
+      roles: {
+        student: 'verified',
+        traveller: 'verified',
+        contributor: true,
+        reviewer: 'verified',
+        admin: 'super_admin',
+      },
+      verifications: {
+        emailVerified: true,
+        phoneVerified: true,
+        studentInstitutionalVerified: true,
+        identityVerified: true,
+        faceAuthVerified: true,
+        visitEvidenceCount: 5,
+      },
+    };
+
+    const sanitized = sanitizeLocalPrototypeAccount(tampered);
+    expect(sanitized.isDemo).toBe(false);
+    expect(sanitized.govtJurisdiction).toBeUndefined();
+    expect(sanitized.roles).toEqual({
+      student: 'none',
+      traveller: 'general',
+      contributor: false,
+      reviewer: 'none',
+      admin: 'none',
+    });
+  });
+
+  it('waits on dashboard refresh while auth hydration is running for public and admin users', () => {
+    const adminAccount: UserAccount = {
+      ...buildDefaultTravellerAccount('admin-1', 'admin@gov.in', 'Admin'),
+      roles: {
+        student: 'none',
+        traveller: 'verified',
+        contributor: true,
+        reviewer: 'verified',
+        admin: 'super_admin',
+      },
+    };
+    const travellerAccount = buildDefaultTravellerAccount('user-1', 'u@example.com', 'User');
+
+    expect(
+      resolveDashboardGuard({
+        screen: 'dashboard',
+        activeRole: 'admin',
+        authHydrating: true,
+        currentUser: null,
+      }),
+    ).toEqual({ action: 'wait' });
+
+    expect(
+      resolveDashboardGuard({
+        screen: 'dashboard',
+        activeRole: 'traveller',
+        authHydrating: true,
+        currentUser: null,
+      }),
+    ).toEqual({ action: 'wait' });
+
+    expect(
+      resolveDashboardGuard({
+        screen: 'dashboard',
+        activeRole: 'admin',
+        authHydrating: false,
+        currentUser: adminAccount,
+      }),
+    ).toEqual({ action: 'allow' });
+
+    expect(
+      resolveDashboardGuard({
+        screen: 'dashboard',
+        activeRole: 'admin',
+        authHydrating: false,
+        currentUser: travellerAccount,
+      }),
+    ).toEqual({ action: 'fallback_role', nextRole: 'traveller' });
+
+    expect(
+      resolveDashboardGuard({
+        screen: 'dashboard',
+        activeRole: 'traveller',
+        authHydrating: false,
+        currentUser: null,
+      }),
+    ).toEqual({ action: 'redirect_home' });
+  });
+
+  it('ignores role fields in signup metadata and preserves age/phone across hydration', () => {
+    const hints = extractSafeSignupMetadata({
+      full_name: 'Meera',
+      age: 19,
+      phone: '+91 98480 54321',
+      roles: { admin: 'super_admin' },
+      admin: 'super_admin',
+    });
+
+    expect(hints).toEqual({
+      name: 'Meera',
+      age: 19,
+      phone: '+91 98480 54321',
+    });
+
+    const hydrated = buildDefaultTravellerAccount('uid-200', 'meera@example.com');
+    const preserved = applySignupPreservation(hydrated, hints, true);
+    expect(preserved.name).toBe('Meera');
+    expect(preserved.age).toBe(19);
+    expect(preserved.phone).toBe('+91 98480 54321');
+    expect(preserved.roles.admin).toBe('none');
+    expect(preserved.roles.traveller).toBe('general');
+  });
+
+  it('updates non-privileged Supabase profile fields safely without modifying roles', async () => {
+    const updateUser = vi.fn().mockResolvedValue({ error: null });
+    const mockClient = createMockSupabase({
+      getSession: vi.fn().mockResolvedValue({
+        data: { session: { user: { id: 'uid-100', email: 'asha@example.com' } } },
+        error: null,
+      }),
+      updateUser,
+    });
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { updateAuthenticatedUserProfile } = await import('../services/publicAuthService');
+
+    const badAge = await updateAuthenticatedUserProfile({ age: 5 });
+    expect(badAge.ok).toBe(false);
+    expect(updateUser).not.toHaveBeenCalled();
+
+    const okRes = await updateAuthenticatedUserProfile({
+      fullName: 'Asha Devi',
+      age: 25,
+      phone: '+91 98480 99999',
+    });
+    expect(okRes).toEqual({ ok: true, error: null });
+    expect(updateUser).toHaveBeenCalledWith({
+      data: { full_name: 'Asha Devi', age: 25, phone: '+91 98480 99999' },
+    });
+    expect(mockClient.from).toHaveBeenCalledWith('profiles');
+  });
+
+  it('persists OTP resend cooldown by email across modal/step switches', () => {
+    const start = 1_000_000;
+    setOtpCooldown('  User@Example.com ', 30, start);
+
+    expect(getOtpCooldownRemaining('user@example.com', start + 5_000)).toBe(25);
+    expect(getOtpCooldownRemaining('other@example.com', start + 5_000)).toBe(0);
+    expect(getOtpCooldownRemaining('user@example.com', start + 31_000)).toBe(0);
+  });
+
+  it('assigns ONLY the default traveller role to new public registrations', () => {
+    const account = buildDefaultTravellerAccount('uid-123', 'newuser@example.com', 'Ravi');
+
+    expect(account.roles).toEqual({
+      student: 'none',
+      traveller: 'general',
+      contributor: false,
+      reviewer: 'none',
+      admin: 'none',
+    });
+    expect(account.verifications.emailVerified).toBe(true);
+    expect(getDefaultRoleForAccount(account)).toBe('traveller');
+  });
+});

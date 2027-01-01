@@ -1,30 +1,17 @@
 import { useEffect, useState } from 'react';
-import { X, Loader2, ShieldAlert, Info } from 'lucide-react';
-import type { PrototypeAuthCredential, RoleCategory, UserAccount } from '../types/rbac';
-import {
-  DEMO_EMAIL_OTP,
-  hashPrototypePassword,
-  isValidEmail,
-  isValidPhone,
-  simulateEmailOtpVerification,
-} from '../services/verificationService';
-import { createEntityId, INDIAN_STATES_AND_UTS, normalizeIndianState } from '../utils/permissions';
+import { X, Loader2, Mail, ShieldCheck } from 'lucide-react';
+import type { RoleCategory, UserAccount } from '../types/rbac';
+import { isValidEmail, isValidPhone } from '../services/verificationService';
+import { sendPublicEmailOtp, verifyPublicEmailOtp } from '../services/publicAuthService';
+import { INDIAN_STATES_AND_UTS, normalizeIndianState } from '../utils/permissions';
 import { useModalBehavior } from '../hooks/useModalBehavior';
 
 interface AuthModalProps {
   isOpen: boolean;
   initialMode: 'login' | 'signup';
   targetRole: RoleCategory | null;
-  accounts: UserAccount[];
-  credentials: PrototypeAuthCredential[];
   onClose: () => void;
-  onRegisterAccount: (
-    account: UserAccount,
-    credential: PrototypeAuthCredential,
-    targetRole: RoleCategory | null,
-  ) => void;
-  onLoginSuccess: (account: UserAccount, targetRole: RoleCategory | null) => void;
-  onEnterDemoAdminSandbox: () => void;
+  onAuthSuccess: (account: UserAccount, isNewRegistration: boolean, targetRole: RoleCategory | null) => void;
   onRequestGovtAdmin: (details: {
     name: string;
     officialEmail: string;
@@ -32,6 +19,36 @@ interface AuthModalProps {
     designation: string;
     jurisdiction: string;
   }) => void;
+}
+
+const OTP_RESEND_COOLDOWN_SECONDS = 30;
+const otpCooldownUntilByEmail = new Map<string, number>();
+
+export function getOtpCooldownRemaining(email: string, nowMs = Date.now()): number {
+  const key = email.trim().toLowerCase();
+  if (!key) return 0;
+  const until = otpCooldownUntilByEmail.get(key) ?? 0;
+  const remainingMs = until - nowMs;
+  if (remainingMs <= 0) {
+    otpCooldownUntilByEmail.delete(key);
+    return 0;
+  }
+  return Math.ceil(remainingMs / 1000);
+}
+
+export function setOtpCooldown(
+  email: string,
+  seconds = OTP_RESEND_COOLDOWN_SECONDS,
+  nowMs = Date.now(),
+): number {
+  const key = email.trim().toLowerCase();
+  if (!key || seconds <= 0) return 0;
+  otpCooldownUntilByEmail.set(key, nowMs + seconds * 1000);
+  return seconds;
+}
+
+export function clearOtpCooldownsForTest(): void {
+  otpCooldownUntilByEmail.clear();
 }
 
 const ROLE_LABELS: Record<RoleCategory, string> = {
@@ -46,12 +63,8 @@ export function AuthModal({
   isOpen,
   initialMode,
   targetRole,
-  accounts,
-  credentials,
   onClose,
-  onRegisterAccount,
-  onLoginSuccess,
-  onEnterDemoAdminSandbox,
+  onAuthSuccess,
   onRequestGovtAdmin,
 }: AuthModalProps) {
   useModalBehavior(isOpen, onClose);
@@ -60,13 +73,13 @@ export function AuthModal({
   const [step, setStep] = useState<'form' | 'otp'>('form');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [age, setAge] = useState('');
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
   const [govtSuccess, setGovtSuccess] = useState(false);
 
   // Govt admin request fields
@@ -76,143 +89,142 @@ export function AuthModal({
 
   useEffect(() => {
     if (isOpen) {
-      setMode(targetRole === 'admin' ? 'login' : initialMode);
+      setMode(initialMode);
       setStep('form');
       setError('');
+      setStatusMessage('');
       setGovtSuccess(false);
       setOtp('');
-      setPassword('');
-      setConfirmPassword('');
+      setLoading(false);
+      setResendCooldown(getOtpCooldownRemaining(email));
     }
-  }, [isOpen, initialMode, targetRole]);
+  }, [isOpen, initialMode]);
+
+  useEffect(() => {
+    setResendCooldown(getOtpCooldownRemaining(email));
+  }, [email]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendCooldown(getOtpCooldownRemaining(email));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown, email]);
 
   if (!isOpen) return null;
 
-  const isAdminEntry = targetRole === 'admin';
-
-  const handleSignupStart = (e: React.FormEvent) => {
+  const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setStatusMessage('');
     const cleanEmail = email.trim().toLowerCase();
 
-    if (name.trim().length < 2) {
-      return setError('Please enter your full name.');
+    if (mode === 'signup') {
+      if (name.trim().length < 2) {
+        return setError('Please enter your full name.');
+      }
+      if (targetRole === 'student') {
+        const parsedAge = Number.parseInt(age, 10);
+        if (!Number.isFinite(parsedAge) || parsedAge < 8 || parsedAge > 100) {
+          return setError('Enter a valid age between 8 and 100 for student registration.');
+        }
+      }
+      if (phone.trim() && !isValidPhone(phone)) {
+        return setError('Enter a valid phone number (10–15 digits) or leave it blank.');
+      }
     }
+
     if (!isValidEmail(cleanEmail)) {
       return setError('Please enter a valid email address.');
     }
-    if (password.length < 6) {
-      return setError('Choose a passphrase of at least 6 characters.');
+
+    const activeCooldown = getOtpCooldownRemaining(cleanEmail);
+    if (activeCooldown > 0) {
+      setResendCooldown(activeCooldown);
+      return setError(`Please wait ${activeCooldown}s before requesting another verification code.`);
     }
-    if (password !== confirmPassword) {
-      return setError('Passphrases do not match.');
-    }
-    if (targetRole === 'student') {
-      const parsedAge = Number.parseInt(age, 10);
-      if (!Number.isFinite(parsedAge) || parsedAge < 8 || parsedAge > 100) {
-        return setError('Enter a valid age between 8 and 100 for student registration.');
-      }
-    }
-    if (phone.trim() && !isValidPhone(phone)) {
-      return setError('Enter a valid phone number (10–15 digits) or leave it blank.');
-    }
-    if (accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
-      return setError('An account with this email already exists. Please sign in instead.');
+
+    const parsedAge = age.trim() ? Number.parseInt(age, 10) : undefined;
+    setLoading(true);
+    const res = await sendPublicEmailOtp({
+      email: cleanEmail,
+      mode: mode === 'signup' ? 'signup' : 'login',
+      fullName: mode === 'signup' ? name.trim() : undefined,
+      age: mode === 'signup' ? parsedAge : undefined,
+      phone: mode === 'signup' && phone.trim() ? phone.trim() : undefined,
+    });
+    setLoading(false);
+
+    if (!res.ok) {
+      return setError(res.error ?? 'Could not send verification code.');
     }
 
     setStep('otp');
+    setResendCooldown(setOtpCooldown(cleanEmail));
+    setStatusMessage(`A verification code has been sent to ${cleanEmail}.`);
   };
 
-  const handleOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
+  const handleResendOtp = async () => {
     const cleanEmail = email.trim().toLowerCase();
-
-    const result = await simulateEmailOtpVerification(cleanEmail, otp);
-    if (!result.success) {
-      setLoading(false);
-      return setError(result.message);
+    const activeCooldown = getOtpCooldownRemaining(cleanEmail);
+    if (activeCooldown > 0 || resendCooldown > 0 || loading) {
+      if (activeCooldown > 0) setResendCooldown(activeCooldown);
+      return;
     }
-
-    const passwordHash = await hashPrototypePassword(password);
-    const accountId = createEntityId('user');
-    const newAccount: UserAccount = {
-      id: accountId,
-      name: name.trim(),
+    setError('');
+    const parsedAge = age.trim() ? Number.parseInt(age, 10) : undefined;
+    setLoading(true);
+    const res = await sendPublicEmailOtp({
       email: cleanEmail,
-      age: age ? Number.parseInt(age, 10) : undefined,
-      phone: phone.trim() || undefined,
-      roles: {
-        // Selecting a restricted category does NOT auto-grant Contributor, Reviewer, or Admin.
-        student: targetRole === 'student' ? 'basic' : 'none',
-        traveller: 'general',
-        contributor: false,
-        reviewer: 'none',
-        admin: 'none',
-      },
-      verifications: {
-        emailVerified: true,
-        emailVerifiedAt: `${result.completedAt} (simulated)`,
-        phoneVerified: false,
-        studentInstitutionalVerified: false,
-        identityVerified: false,
-        faceAuthVerified: false,
-        visitEvidenceCount: 0,
-      },
-      createdAt: result.completedAt,
-    };
-
-    const cred: PrototypeAuthCredential = {
-      email: cleanEmail,
-      passwordHash,
-      accountId,
-    };
-
+      mode: mode === 'signup' ? 'signup' : 'login',
+      fullName: mode === 'signup' ? name.trim() : undefined,
+      age: mode === 'signup' ? parsedAge : undefined,
+      phone: mode === 'signup' && phone.trim() ? phone.trim() : undefined,
+    });
     setLoading(false);
-    onRegisterAccount(newAccount, cred, targetRole);
-    onClose();
+    if (!res.ok) {
+      return setError(res.error ?? 'Could not resend verification code.');
+    }
+    setResendCooldown(setOtpCooldown(cleanEmail));
+    setStatusMessage('A new verification code has been sent to your email.');
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
+  const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const cleanEmail = email.trim().toLowerCase();
-
-    if (!isValidEmail(cleanEmail) || !password) {
-      return setError('Enter both your registered email address and passphrase.');
-    }
-
     setLoading(true);
-    const enteredHash = await hashPrototypePassword(password);
-    await new Promise((r) => setTimeout(r, 300));
+
+    const res = await verifyPublicEmailOtp({
+      email: email.trim().toLowerCase(),
+      token: otp,
+      fallbackName: mode === 'signup' ? name.trim() : undefined,
+    });
     setLoading(false);
 
-    const cred = credentials.find((c) => c.email.toLowerCase() === cleanEmail);
-    const account = cred ? accounts.find((a) => a.id === cred.accountId) : null;
-
-    if (!cred || !account || cred.passwordHash !== enteredHash) {
-      return setError('Invalid email or passphrase. (Prototype accounts are stored locally in this browser.)');
+    if (!res.ok || !res.account) {
+      return setError(res.error ?? 'Invalid or expired verification code.');
     }
 
-    if (
-      isAdminEntry &&
-      account.roles.admin !== 'super_admin' &&
-      account.roles.admin !== 'govt_admin'
-    ) {
-      return setError(
-        'This account does not have approved Admin permissions. Ordinary users cannot enter the Admin console.',
-      );
-    }
+    const enrichedAccount: UserAccount = {
+      ...res.account,
+      age: mode === 'signup' && age ? Number.parseInt(age, 10) : res.account.age,
+      phone: mode === 'signup' && phone.trim() ? phone.trim() : res.account.phone,
+    };
 
-    onLoginSuccess(account, targetRole);
+    onAuthSuccess(enrichedAccount, mode === 'signup', targetRole);
     onClose();
   };
 
   const handleGovtRequestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (name.trim().length < 2 || !isValidEmail(email) || department.trim().length < 3 || designation.trim().length < 2) {
+    if (
+      name.trim().length < 2 ||
+      !isValidEmail(email) ||
+      department.trim().length < 3 ||
+      designation.trim().length < 2
+    ) {
       return setError('Complete all official authority details with a valid email address.');
     }
     const canonicalState = normalizeIndianState(jurisdiction);
@@ -243,15 +255,15 @@ export function AuthModal({
       >
         <div className="flex items-start justify-between gap-4 border-b border-[#E6E0D5] pb-4">
           <div>
-            <p className="text-xs uppercase tracking-[0.12em] text-[#8A5A18]">
-              {targetRole ? `Simulated Entry · ${ROLE_LABELS[targetRole]}` : 'Simulated Local Auth'}
+            <p className="text-xs uppercase tracking-[0.12em] text-[#1E3A5F]">
+              {targetRole ? `Entry · ${ROLE_LABELS[targetRole]}` : 'Supabase Email OTP'}
             </p>
             <h2 className="mt-1 font-serif text-2xl font-medium text-[#1C1917]">
               {mode === 'govt_request'
                 ? 'Request Tourism Admin Access'
                 : mode === 'login'
-                  ? 'Sign in to Bharat Yathra'
-                  : 'Create your single account'}
+                  ? 'Sign in with Email OTP'
+                  : 'Create your Bharat Yathra account'}
             </h2>
           </div>
           <button
@@ -264,18 +276,16 @@ export function AuthModal({
           </button>
         </div>
 
-        {/* Clear simulation boundary disclaimer */}
         <div className="mt-4 flex items-start gap-2 rounded-md bg-[#F2EFE9] p-3 text-xs leading-relaxed text-[#57534E]">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A5F]" />
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A5F]" />
           <p>
-            <strong>Frontend prototype only:</strong> Accounts and hashed demo passphrases live in
-            browser localStorage (not a secure database). Production auth and admin roles require a
-            trusted backend.
+            New registrations verify their email via a one-time code and start with the default{' '}
+            <strong>Traveller</strong> role. Contributor and Admin permissions require separate
+            verification and approval.
           </p>
         </div>
 
-        {/* Mode Switcher */}
-        {mode !== 'govt_request' && (
+        {mode !== 'govt_request' && step === 'form' && (
           <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg bg-[#F2EFE9] p-1">
             <button
               type="button"
@@ -283,6 +293,7 @@ export function AuthModal({
                 setMode('login');
                 setStep('form');
                 setError('');
+                setStatusMessage('');
               }}
               className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
                 mode === 'login' ? 'bg-white text-[#1C1917] shadow-xs' : 'text-[#57534E]'
@@ -292,45 +303,17 @@ export function AuthModal({
             </button>
             <button
               type="button"
-              disabled={isAdminEntry}
               onClick={() => {
                 setMode('signup');
                 setStep('form');
                 setError('');
+                setStatusMessage('');
               }}
               className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
-                mode === 'signup'
-                  ? 'bg-white text-[#1C1917] shadow-xs'
-                  : isAdminEntry
-                    ? 'cursor-not-allowed text-[#A8A29E]'
-                    : 'text-[#57534E]'
+                mode === 'signup' ? 'bg-white text-[#1C1917] shadow-xs' : 'text-[#57534E]'
               }`}
             >
-              {isAdminEntry ? 'Restricted' : 'Create Account'}
-            </button>
-          </div>
-        )}
-
-        {isAdminEntry && mode === 'login' && (
-          <div className="mt-4 space-y-3 rounded-md border border-[#D6CEBE] bg-[#ECE7DD]/70 p-3.5 text-xs text-[#292524]">
-            <div className="flex items-start gap-2">
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#8A5A18]" />
-              <p>
-                <strong>No public Super Admin claim:</strong> Visitors cannot claim ownership with an
-                arbitrary email or passphrase. Sign in with an approved Government Admin account
-                below, or open the clearly labelled <strong>Demo Moderator Sandbox</strong> to
-                preview moderation workflows locally.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                onEnterDemoAdminSandbox();
-                onClose();
-              }}
-              className="w-full rounded-md border border-[#8A5A18] bg-[#FAF8F4] px-3 py-2 text-xs font-medium text-[#8A5A18] hover:bg-white"
-            >
-              Enter Demo Moderator Sandbox (Prototype Only — Not Real Auth)
+              Create Account
             </button>
           </div>
         )}
@@ -341,8 +324,14 @@ export function AuthModal({
           </p>
         )}
 
-        {mode === 'login' && (
-          <form onSubmit={handleLoginSubmit} className="mt-5 space-y-4">
+        {statusMessage && !error && (
+          <p role="status" className="mt-4 rounded-md bg-[#1B4D3E]/10 px-3 py-2 text-xs text-[#1B4D3E]">
+            {statusMessage}
+          </p>
+        )}
+
+        {mode === 'login' && step === 'form' && (
+          <form onSubmit={handleSendOtp} className="mt-5 space-y-4">
             <label className="block text-sm">
               <span className="font-medium text-[#1C1917]">Email address</span>
               <input
@@ -355,59 +344,34 @@ export function AuthModal({
                 className="mt-1.5 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
               />
             </label>
-            <label className="block text-sm">
-              <span className="font-medium text-[#1C1917]">Passphrase</span>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your account passphrase"
-                autoComplete="current-password"
-                className="mt-1.5 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
-              />
-            </label>
 
             <button
               type="submit"
               disabled={loading}
               className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] disabled:opacity-60"
             >
-              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              Sign In
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+              Send Sign-In OTP
             </button>
 
-            {accounts.length === 0 && !isAdminEntry && (
-              <p className="text-center text-xs text-[#57534E]">
-                No accounts registered in this browser yet. Switch to{' '}
-                <button
-                  type="button"
-                  onClick={() => setMode('signup')}
-                  className="font-medium text-[#1E3A5F] hover:underline"
-                >
-                  Create Account
-                </button>{' '}
-                to begin.
-              </p>
-            )}
-
-            {isAdminEntry && (
+            <p className="text-center text-xs text-[#57534E]">
+              New to Bharat Yathra?{' '}
               <button
                 type="button"
                 onClick={() => {
-                  setMode('govt_request');
+                  setMode('signup');
                   setError('');
                 }}
-                className="block w-full text-center text-xs font-medium text-[#1E3A5F] hover:underline"
+                className="font-medium text-[#1E3A5F] hover:underline"
               >
-                Request Government / Tourism Admin approval
+                Create Account
               </button>
-            )}
+            </p>
           </form>
         )}
 
         {mode === 'signup' && step === 'form' && (
-          <form onSubmit={handleSignupStart} className="mt-5 space-y-3.5">
+          <form onSubmit={handleSendOtp} className="mt-5 space-y-3.5">
             <label className="block text-sm">
               <span className="font-medium text-[#1C1917]">Full Name *</span>
               <input
@@ -433,32 +397,6 @@ export function AuthModal({
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Passphrase *</span>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="6+ characters"
-                  autoComplete="new-password"
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
-                />
-              </label>
-              <label className="block text-sm">
-                <span className="font-medium text-[#1C1917]">Confirm *</span>
-                <input
-                  type="password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter"
-                  autoComplete="new-password"
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
-                />
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm">
                 <span className="font-medium text-[#1C1917]">
                   Age {targetRole === 'student' ? '*' : '(optional)'}
                 </span>
@@ -469,8 +407,8 @@ export function AuthModal({
                   required={targetRole === 'student'}
                   value={age}
                   onChange={(e) => setAge(e.target.value)}
-                  placeholder="21"
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 font-mono text-sm tabular-nums focus:border-[#1E3A5F] focus:outline-none"
+                  placeholder="Years"
+                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
                 />
               </label>
               <label className="block text-sm">
@@ -479,44 +417,38 @@ export function AuthModal({
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91 98480..."
-                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 font-mono text-sm tabular-nums focus:border-[#1E3A5F] focus:outline-none"
+                  placeholder="+91 98..."
+                  className="mt-1 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
                 />
               </label>
             </div>
-            <p className="text-xs text-[#78716C]">
-              Restricted roles (Contributor, Verified Reviewer, Admin) are never auto-granted on
-              signup. Each new account gets its own isolated XP, bookmarks, and learning progress.
-            </p>
             <button
               type="submit"
-              className="w-full rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47]"
+              disabled={loading}
+              className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] disabled:opacity-60"
             >
-              Continue to Simulated Email Check
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+              Send Email Verification OTP
             </button>
           </form>
         )}
 
-        {mode === 'signup' && step === 'otp' && (
-          <form onSubmit={handleOtpSubmit} className="mt-5 space-y-4">
-            <div className="flex items-start gap-2 rounded-md bg-[#F2EFE9] p-3 text-xs text-[#57534E]">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A5F]" />
-              <p>
-                <strong>Simulated Email OTP:</strong> Real email delivery is not connected. Enter{' '}
-                <code className="font-mono font-medium text-[#1C1917]">{DEMO_EMAIL_OTP}</code> to
-                complete the simulated check for <strong>{email}</strong>. Other codes are rejected.
-              </p>
-            </div>
+        {(mode === 'login' || mode === 'signup') && step === 'otp' && (
+          <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
+            <p className="text-xs leading-relaxed text-[#57534E]">
+              Enter the one-time verification code sent to <strong>{email.trim().toLowerCase()}</strong>.
+            </p>
             <label className="block text-sm">
-              <span className="font-medium text-[#1C1917]">6-digit simulated code</span>
+              <span className="font-medium text-[#1C1917]">Email Verification Code</span>
               <input
                 type="text"
                 inputMode="numeric"
-                maxLength={6}
+                autoComplete="one-time-code"
+                maxLength={8}
                 required
                 value={otp}
                 onChange={(e) => setOtp(e.target.value)}
-                placeholder="Enter code"
+                placeholder="Enter OTP code"
                 className="mt-1.5 w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-2.5 text-center font-mono text-lg tracking-[0.25em] tabular-nums focus:border-[#1E3A5F] focus:outline-none"
               />
             </label>
@@ -526,15 +458,30 @@ export function AuthModal({
               className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] disabled:opacity-60"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              Complete Simulated Verification
+              Verify &amp; Continue
             </button>
-            <button
-              type="button"
-              onClick={() => setStep('form')}
-              className="w-full text-center text-xs text-[#57534E] hover:text-[#1C1917]"
-            >
-              Back to details
-            </button>
+            <div className="flex items-center justify-between text-xs text-[#57534E]">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('form');
+                  setOtp('');
+                  setError('');
+                  setStatusMessage('');
+                }}
+                className="hover:text-[#1C1917]"
+              >
+                Change email
+              </button>
+              <button
+                type="button"
+                disabled={resendCooldown > 0 || loading}
+                onClick={handleResendOtp}
+                className="font-medium text-[#1E3A5F] hover:underline disabled:cursor-not-allowed disabled:text-[#A8A29E]"
+              >
+                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+              </button>
+            </div>
           </form>
         )}
 
@@ -547,8 +494,7 @@ export function AuthModal({
                 </p>
                 <p className="text-sm leading-relaxed text-[#57534E]">
                   Government Admin requests are bound to verified account IDs and cannot be
-                  self-activated. Register or sign in with your account so a Super Admin can link
-                  approval to your exact account ID.
+                  self-activated.
                 </p>
                 <button
                   type="button"

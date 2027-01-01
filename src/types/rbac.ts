@@ -14,7 +14,6 @@ export type SubmissionStatus =
   | 'Changes Requested';
 
 export type VerificationFlowKind =
-  | 'email_otp'
   | 'phone_otp'
   | 'student_institutional'
   | 'identity_visitor'
@@ -62,12 +61,6 @@ export interface UserAccount {
   authProvider?: 'supabase' | 'local_prototype';
   govtDepartment?: string;
   govtJurisdiction?: string;
-}
-
-export interface PrototypeAuthCredential {
-  email: string;
-  passwordHash: string; // Local SHA-256 simulation hash only — NOT production auth
-  accountId: string;
 }
 
 export interface SubmissionHistoryEntry {

@@ -16,7 +16,6 @@ export interface VerificationResult {
   simulated: true;
 }
 
-export const DEMO_EMAIL_OTP = '482910';
 export const DEMO_PHONE_OTP = '639204';
 
 function makeSimulatedRef(prefix: string): string {
@@ -29,24 +28,6 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function hashPrototypePassword(password: string): Promise<string> {
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const encoded = new TextEncoder().encode(`by-proto-v2:${password}`);
-    const buffer = await crypto.subtle.digest('SHA-256', encoded);
-    return Array.from(new Uint8Array(buffer))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  // Minimal deterministic fallback only if subtle crypto is unavailable in legacy context
-  let hash = 2166136261;
-  const input = `by-proto-v2:${password}`;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `fb-${(hash >>> 0).toString(16)}`;
-}
-
 export function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
 }
@@ -54,41 +35,6 @@ export function isValidEmail(email: string): boolean {
 export function isValidPhone(phone: string): boolean {
   const digits = phone.replace(/[^\d]/g, '');
   return digits.length >= 10 && digits.length <= 15;
-}
-
-/**
- * Future backend endpoint: POST /api/auth/email-otp/verify
- */
-export async function simulateEmailOtpVerification(
-  email: string,
-  otp: string,
-): Promise<VerificationResult> {
-  await delay(500);
-  if (!isValidEmail(email)) {
-    return {
-      success: false,
-      referenceId: '',
-      message: 'Please enter a valid email address.',
-      completedAt: '',
-      simulated: true,
-    };
-  }
-  if (otp.trim() !== DEMO_EMAIL_OTP) {
-    return {
-      success: false,
-      referenceId: '',
-      message: `Invalid verification code. In prototype simulation, enter ${DEMO_EMAIL_OTP}.`,
-      completedAt: '',
-      simulated: true,
-    };
-  }
-  return {
-    success: true,
-    referenceId: makeSimulatedRef('EML'),
-    message: `Simulated email check passed for ${email.trim()} (real email OTP is not yet connected).`,
-    completedAt: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
-    simulated: true,
-  };
 }
 
 /**

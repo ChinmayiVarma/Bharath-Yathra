@@ -1,0 +1,490 @@
+import type { User as AuthUser } from '@supabase/supabase-js';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import type { AppScreen, RoleCategory, UserAccount } from '../types/rbac';
+import { canAccessDashboardRole } from '../utils/permissions';
+import { buildUserAccountFromSupabase } from './adminAuthService';
+import { isValidEmail, isValidPhone } from './verificationService';
+
+export interface PublicOtpSendResult {
+  ok: boolean;
+  error: string | null;
+}
+
+export interface PublicOtpVerifyResult {
+  ok: boolean;
+  account: UserAccount | null;
+  error: string | null;
+  retryable?: boolean;
+}
+
+export interface FetchAuthenticatedAccountResult {
+  status: 'ok' | 'unauthenticated' | 'error';
+  account: UserAccount | null;
+  error: string | null;
+}
+
+export interface ProfileUpdateResult {
+  ok: boolean;
+  error: string | null;
+}
+
+export interface SignupProfileHints {
+  name?: string;
+  age?: number;
+  phone?: string;
+}
+
+interface DbProfileRow {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  is_identity_verified: boolean | null;
+  jurisdiction_state: string | null;
+  created_at: string | null;
+}
+
+interface DbUserRoleRow {
+  roles: { role_name: string } | { role_name: string }[] | null;
+}
+
+function extractRoleNames(rows: DbUserRoleRow[] | null): Set<string> {
+  const names = new Set<string>();
+  if (!rows) return names;
+  for (const row of rows) {
+    if (!row.roles) continue;
+    if (Array.isArray(row.roles)) {
+      for (const r of row.roles) {
+        if (r?.role_name) names.add(r.role_name.trim().toLowerCase());
+      }
+    } else if (row.roles.role_name) {
+      names.add(row.roles.role_name.trim().toLowerCase());
+    }
+  }
+  return names;
+}
+
+/**
+ * Extracts only non-privileged profile fields (full_name, age, phone) from auth user_metadata.
+ * Never reads or trusts role/privilege fields from user_metadata.
+ */
+export function extractSafeSignupMetadata(
+  metadata: Record<string, unknown> | undefined | null,
+): SignupProfileHints {
+  if (!metadata) return {};
+  const rawName = typeof metadata.full_name === 'string' ? metadata.full_name.trim() : '';
+  const rawAge =
+    typeof metadata.age === 'number'
+      ? metadata.age
+      : typeof metadata.age === 'string'
+        ? Number.parseInt(metadata.age, 10)
+        : Number.NaN;
+  const rawPhone = typeof metadata.phone === 'string' ? metadata.phone.trim() : '';
+
+  return {
+    name: rawName.length > 0 ? rawName : undefined,
+    age: Number.isFinite(rawAge) && rawAge >= 8 && rawAge <= 100 ? rawAge : undefined,
+    phone: rawPhone.length > 0 && isValidPhone(rawPhone) ? rawPhone : undefined,
+  };
+}
+
+/**
+ * Strips any elevated roles from localStorage-persisted prototype accounts so
+ * browser storage manipulation can never grant admin, govt_admin, reviewer, or contributor access.
+ */
+export function sanitizeLocalPrototypeAccount(account: UserAccount): UserAccount {
+  return {
+    ...account,
+    isDemo: false,
+    authProvider: 'local_prototype',
+    govtDepartment: undefined,
+    govtJurisdiction: undefined,
+    roles: {
+      student: 'none',
+      traveller: 'general',
+      contributor: false,
+      reviewer: 'none',
+      admin: 'none',
+    },
+  };
+}
+
+/**
+ * Preserves safe signup details (name, age, phone) across auth hydration while
+ * optionally enforcing strict traveller-only roles for new registrations.
+ */
+export function applySignupPreservation(
+  hydrated: UserAccount,
+  hints?: SignupProfileHints | null,
+  forceTravellerOnly = false,
+): UserAccount {
+  const safeName =
+    hints?.name && (!hydrated.name || hydrated.name === hydrated.email.split('@')[0])
+      ? hints.name
+      : hydrated.name;
+
+  return {
+    ...hydrated,
+    name: safeName,
+    age: hydrated.age ?? hints?.age,
+    phone: hydrated.phone ?? hints?.phone,
+    ...(forceTravellerOnly
+      ? {
+          roles: {
+            student: 'none' as const,
+            traveller: 'general' as const,
+            contributor: false,
+            reviewer: 'none' as const,
+            admin: 'none' as const,
+          },
+          govtJurisdiction: undefined,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Resolves whether a dashboard route should remain active, redirect home, or wait
+ * while Supabase authentication & role hydration is still in flight.
+ */
+export function resolveDashboardGuard(params: {
+  screen: AppScreen;
+  activeRole: RoleCategory;
+  authHydrating: boolean;
+  currentUser: UserAccount | null;
+}): { action: 'allow' | 'wait' | 'redirect_home' | 'fallback_role'; nextRole?: RoleCategory } {
+  if (params.screen !== 'dashboard') {
+    return { action: 'allow' };
+  }
+  if (params.authHydrating) {
+    return { action: 'wait' };
+  }
+  if (!params.currentUser) {
+    return { action: 'redirect_home' };
+  }
+  if (!canAccessDashboardRole(params.currentUser, params.activeRole)) {
+    return { action: 'fallback_role', nextRole: getDefaultRoleForAccount(params.currentUser) };
+  }
+  return { action: 'allow' };
+}
+
+/**
+ * Builds a strict default `traveller`-only account from Supabase Auth user metadata
+ * when DB profile/role rows are not yet populated.
+ * Never grants contributor, reviewer, govt_admin, or super_admin.
+ */
+export function buildDefaultTravellerAccount(
+  userId: string,
+  email: string,
+  fullName?: string,
+  createdAt?: string,
+): UserAccount {
+  const cleanName = fullName?.trim() || email.split('@')[0] || 'Explorer';
+  return {
+    id: userId,
+    name: cleanName,
+    email,
+    roles: {
+      student: 'none',
+      traveller: 'general',
+      contributor: false,
+      reviewer: 'none',
+      admin: 'none',
+    },
+    verifications: {
+      emailVerified: true,
+      emailVerifiedAt: new Date().toISOString(),
+      phoneVerified: false,
+      studentInstitutionalVerified: false,
+      identityVerified: false,
+      faceAuthVerified: false,
+      visitEvidenceCount: 0,
+    },
+    createdAt: createdAt ?? new Date().toISOString(),
+    isDemo: false,
+    authProvider: 'supabase',
+  };
+}
+
+/**
+ * Sends a real Supabase Email OTP for registration (`shouldCreateUser: true`)
+ * or login (`shouldCreateUser: false`).
+ */
+export async function sendPublicEmailOtp(params: {
+  email: string;
+  mode: 'signup' | 'login';
+  fullName?: string;
+  age?: number;
+  phone?: string;
+}): Promise<PublicOtpSendResult> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    return { ok: false, error: 'Please enter a valid email address.' };
+  }
+
+  if (!isSupabaseConfigured() || !supabase) {
+    return {
+      ok: false,
+      error:
+        'Supabase Auth is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to use Email OTP.',
+    };
+  }
+
+  const shouldCreateUser = params.mode === 'signup';
+  const cleanName = params.fullName?.trim();
+  const cleanPhone = params.phone?.trim();
+  const validAge =
+    typeof params.age === 'number' && Number.isFinite(params.age) && params.age >= 8 && params.age <= 100
+      ? params.age
+      : undefined;
+
+  const signupData: Record<string, string | number> = {};
+  if (shouldCreateUser) {
+    if (cleanName) signupData.full_name = cleanName;
+    if (validAge !== undefined) signupData.age = validAge;
+    if (cleanPhone && isValidPhone(cleanPhone)) signupData.phone = cleanPhone;
+  }
+
+  const { error } = await supabase.auth.signInWithOtp({
+    email: cleanEmail,
+    options: {
+      shouldCreateUser,
+      data: Object.keys(signupData).length > 0 ? signupData : undefined,
+    },
+  });
+
+  if (error) {
+    if (!shouldCreateUser && /signups not allowed|user not found/i.test(error.message)) {
+      return {
+        ok: false,
+        error: 'No account was found for this email. Switch to Create Account to register.',
+      };
+    }
+    return { ok: false, error: error.message };
+  }
+
+  return { ok: true, error: null };
+}
+
+/**
+ * Verifies the email OTP via `supabase.auth.verifyOtp` and hydrates the
+ * authenticated user's profile and assigned roles from PostgreSQL.
+ * If DB role queries fail transiently, returns a retryable error rather than
+ * silently presenting an incomplete account as fully hydrated.
+ */
+export async function verifyPublicEmailOtp(params: {
+  email: string;
+  token: string;
+  fallbackName?: string;
+}): Promise<PublicOtpVerifyResult> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanToken = params.token.trim();
+
+  if (!isValidEmail(cleanEmail)) {
+    return { ok: false, account: null, error: 'Enter a valid email address.' };
+  }
+  if (!/^\d{6,8}$/.test(cleanToken)) {
+    return { ok: false, account: null, error: 'Enter the numeric verification code from your email.' };
+  }
+
+  if (!isSupabaseConfigured() || !supabase) {
+    return {
+      ok: false,
+      account: null,
+      error: 'Supabase Auth is not configured.',
+    };
+  }
+
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: cleanEmail,
+    token: cleanToken,
+    type: 'email',
+  });
+
+  if (error || !data.user) {
+    return {
+      ok: false,
+      account: null,
+      error: error?.message ?? 'Invalid or expired verification code.',
+    };
+  }
+
+  const hydrated = await fetchAuthenticatedUserAccountResult(params.fallbackName, data.user);
+  if (hydrated.status === 'error') {
+    return {
+      ok: false,
+      account: null,
+      error:
+        hydrated.error ??
+        'Email verified, but we could not load your account roles from the database. Please retry.',
+      retryable: true,
+    };
+  }
+
+  if (!hydrated.account) {
+    const meta = extractSafeSignupMetadata(data.user.user_metadata);
+    const base = buildDefaultTravellerAccount(
+      data.user.id,
+      data.user.email ?? cleanEmail,
+      meta.name ?? params.fallbackName,
+      data.user.created_at,
+    );
+    return {
+      ok: true,
+      account: applySignupPreservation(base, meta),
+      error: null,
+    };
+  }
+
+  return { ok: true, account: hydrated.account, error: null };
+}
+
+/**
+ * Hydrates a Supabase Auth user (public or admin) from `public.profiles` and `public.user_roles`,
+ * distinguishing a genuine traveller account from a temporary database query failure.
+ */
+export async function fetchAuthenticatedUserAccountResult(
+  fallbackName?: string,
+  providedUser?: AuthUser | null,
+): Promise<FetchAuthenticatedAccountResult> {
+  if (!isSupabaseConfigured() || !supabase) {
+    return { status: 'unauthenticated', account: null, error: null };
+  }
+
+  let authUser: AuthUser | null = providedUser ?? null;
+  if (providedUser === undefined) {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) {
+      return {
+        status: 'error',
+        account: null,
+        error: 'Unable to verify your current session. Please retry.',
+      };
+    }
+    if (!sessionData.session?.user) {
+      return { status: 'unauthenticated', account: null, error: null };
+    }
+    authUser = sessionData.session.user;
+  }
+  if (!authUser) {
+    return { status: 'unauthenticated', account: null, error: null };
+  }
+
+  const email = authUser.email ?? '';
+  const meta = extractSafeSignupMetadata(authUser.user_metadata);
+  const metaName = meta.name ?? (fallbackName?.trim() || undefined);
+
+  const [profileRes, rolesRes] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, full_name, email, is_identity_verified, jurisdiction_state, created_at')
+      .eq('id', authUser.id)
+      .maybeSingle(),
+    supabase
+      .from('user_roles')
+      .select('roles(role_name)')
+      .eq('user_id', authUser.id),
+  ]);
+
+  if (profileRes.error || rolesRes.error) {
+    return {
+      status: 'error',
+      account: null,
+      error: 'Unable to load your profile and roles from the database. Please retry.',
+    };
+  }
+
+  const profileRow = profileRes.data as DbProfileRow | null;
+  const roleNames = extractRoleNames(rolesRes.data as DbUserRoleRow[] | null);
+  const account = buildUserAccountFromSupabase(authUser.id, email, profileRow, roleNames);
+
+  if (!profileRow?.full_name?.trim() && metaName) {
+    account.name = metaName;
+  }
+
+  return {
+    status: 'ok',
+    account: applySignupPreservation(account, meta),
+    error: null,
+  };
+}
+
+export async function fetchAuthenticatedUserAccount(
+  fallbackName?: string,
+  providedUser?: AuthUser | null,
+): Promise<UserAccount | null> {
+  const res = await fetchAuthenticatedUserAccountResult(fallbackName, providedUser);
+  return res.status === 'ok' ? res.account : null;
+}
+
+/**
+ * Safely updates non-privileged profile fields for the currently authenticated Supabase user.
+ * Never modifies roles, identity verification flags, or jurisdiction.
+ */
+export async function updateAuthenticatedUserProfile(updates: {
+  fullName?: string;
+  age?: number;
+  phone?: string;
+}): Promise<ProfileUpdateResult> {
+  if (!isSupabaseConfigured() || !supabase) {
+    return { ok: false, error: 'Supabase Auth is not configured.' };
+  }
+
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  const user = sessionData.session?.user;
+  if (sessionError || !user) {
+    return { ok: false, error: 'You must be signed in to update your profile.' };
+  }
+
+  const metadataPatch: Record<string, string | number | null> = {};
+  const cleanName = updates.fullName?.trim();
+  if (cleanName !== undefined) {
+    if (cleanName.length < 2) {
+      return { ok: false, error: 'Full name must be at least 2 characters.' };
+    }
+    metadataPatch.full_name = cleanName;
+  }
+
+  if (updates.age !== undefined) {
+    if (!Number.isFinite(updates.age) || updates.age < 8 || updates.age > 100) {
+      return { ok: false, error: 'Age must be between 8 and 100.' };
+    }
+    metadataPatch.age = updates.age;
+  }
+
+  if (updates.phone !== undefined) {
+    const cleanPhone = updates.phone.trim();
+    if (cleanPhone.length > 0 && !isValidPhone(cleanPhone)) {
+      return { ok: false, error: 'Enter a valid phone number (10–15 digits).' };
+    }
+    metadataPatch.phone = cleanPhone || null;
+  }
+
+  if (Object.keys(metadataPatch).length > 0) {
+    const { error: authErr } = await supabase.auth.updateUser({ data: metadataPatch });
+    if (authErr) {
+      return { ok: false, error: authErr.message };
+    }
+  }
+
+  if (cleanName !== undefined) {
+    const { error: profileErr } = await supabase
+      .from('profiles')
+      .update({ full_name: cleanName })
+      .eq('id', user.id);
+    if (profileErr) {
+      return { ok: false, error: profileErr.message };
+    }
+  }
+
+  return { ok: true, error: null };
+}
+
+export function getDefaultRoleForAccount(account: UserAccount): RoleCategory {
+  if (account.roles.admin === 'super_admin' || account.roles.admin === 'govt_admin') {
+    return 'admin';
+  }
+  if (account.roles.contributor) return 'contributor';
+  if (account.roles.reviewer !== 'none') return 'reviewer';
+  if (account.roles.student !== 'none') return 'student';
+  return 'traveller';
+}

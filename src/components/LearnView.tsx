@@ -239,13 +239,28 @@ export function LearnView({
           ) : quizFinished ? (
             <div className="py-8 text-center">
               <p className="text-xs uppercase tracking-[0.14em] text-[#57534E]">Quiz Complete</p>
-              <h2 className="mt-2 font-serif text-3xl font-medium text-[#1C1917]">
-                Session Score: {sessionCorrect} / {sessionAnswered}
-              </h2>
-              <p className="mt-2 text-sm text-[#57534E]">
-                You have mastered {progress.completedQuizIds.length} of {questions.length}{' '}
-                unique questions. Retaking lets you practice without duplicating XP.
-              </p>
+              {filteredQuestions.some((q) => q.correctIndex !== null) ? (
+                <>
+                  <h2 className="mt-2 font-serif text-3xl font-medium text-[#1C1917]">
+                    Session Score: {sessionCorrect} / {sessionAnswered}
+                  </h2>
+                  <p className="mt-2 text-sm text-[#57534E]">
+                    You have mastered {progress.completedQuizIds.length} of {questions.length}{' '}
+                    unique questions. Retaking lets you practice without duplicating XP.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h2 className="mt-2 font-serif text-3xl font-medium text-[#1C1917]">
+                    {sessionAnswered} Answers Recorded
+                  </h2>
+                  <p className="mt-2 text-sm text-[#57534E]">
+                    Server-side quiz grading is not yet enabled in this prototype, so answer keys
+                    remain protected and individual answers are recorded without client-side
+                    scoring.
+                  </p>
+                </>
+              )}
               <button
                 type="button"
                 onClick={handleRestartQuiz}
