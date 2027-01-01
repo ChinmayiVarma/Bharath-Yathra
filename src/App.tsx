@@ -1762,6 +1762,54 @@ export function App() {
     }
   };
 
+  const handleSubmitPhotoContribution = (params: {
+    destinationId: string;
+    destinationName: string;
+    state: string;
+    photoLabel: string;
+    photoCount: number;
+  }) => {
+    if (!canSubmitDestination(currentUser) || !currentUser) {
+      showNotice(
+        'error',
+        'Access denied: email-verified Tier-1 Registered Contributor account required.',
+      );
+      return;
+    }
+    if (currentUser.authProvider !== 'supabase') {
+      showNotice(
+        'error',
+        'Simulated demo accounts cannot earn Yathra Credits. Sign in with a real Supabase account.',
+      );
+      return;
+    }
+    if (contributionSubmitPendingRef.current) {
+      showNotice('info', 'A submission is already in progress. Please wait for it to finish.');
+      return;
+    }
+
+    const numericDestId = params.destinationId.startsWith('db-')
+      ? Number.parseInt(params.destinationId.slice(3), 10)
+      : null;
+
+    queueDatabaseContribution(
+      {
+        authorRole: 'contributor',
+        contributionType: 'destination_photo',
+        title: `Photo: ${params.destinationName}`,
+        state: params.state,
+        destinationId: Number.isFinite(numericDestId) ? numericDestId : null,
+        evidenceNotes: params.photoLabel,
+        payload: { photoCount: params.photoCount, destinationName: params.destinationName },
+      },
+      {
+        pending: `Saving photo submission for "${params.destinationName}" to moderation queue…`,
+        success: `Photo submission for "${params.destinationName}" saved (Pending Review — +10 credits upon approval).`,
+        failurePrefix: 'Photo submission failed',
+      },
+    );
+  };
+
   // Enforce ownership + contributor verification + status guard inside update handler
   const handleUpdateSubmission = (updated: DestinationSubmission) => {
     if (!canSubmitDestination(currentUser) || !currentUser) {
@@ -3022,6 +3070,7 @@ export function App() {
                 creditsLoading={creditsLoading}
                 onStartVerification={setVerificationFlow}
                 onSubmitDestination={handleSubmitDestination}
+                onSubmitPhotoContribution={handleSubmitPhotoContribution}
                 onUpdateSubmission={handleUpdateSubmission}
               />
             )}

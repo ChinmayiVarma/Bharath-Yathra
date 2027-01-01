@@ -497,4 +497,159 @@ describe('creditsService (src/services/creditsService.ts)', () => {
     expect(dupRev.ok).toBe(false);
     expect(dupRev.error).toContain('already been reversed');
   });
+
+  it('awards 10 credits only after admin approval for destination_photo and travel_review, and 0 on rejection or repeat', async () => {
+    const rpc = vi
+      .fn()
+      // 1. Photo submitted (pending)
+      .mockResolvedValueOnce({ data: 'sub-photo-1', error: null })
+      // 2. Photo approved -> 10 credits
+      .mockResolvedValueOnce({
+        data: { status: 'approved', credits_awarded: 10, transaction_id: 'tx-photo-1' },
+        error: null,
+      })
+      // 3. Repeated photo approval -> blocked
+      .mockResolvedValueOnce({
+        data: null,
+        error: { message: 'Submission already moderated (current status: approved)' },
+      })
+      // 4. Photo rejected -> 0 credits
+      .mockResolvedValueOnce({
+        data: { status: 'rejected', credits_awarded: 0 },
+        error: null,
+      })
+      // 5. Travel review submitted (pending)
+      .mockResolvedValueOnce({ data: 'sub-review-1', error: null })
+      // 6. Travel review approved -> 10 credits
+      .mockResolvedValueOnce({
+        data: { status: 'approved', credits_awarded: 10, transaction_id: 'tx-rev-1' },
+        error: null,
+      })
+      // 7. Travel review rejected -> 0 credits
+      .mockResolvedValueOnce({
+        data: { status: 'rejected', credits_awarded: 0 },
+        error: null,
+      });
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: { rpc },
+    }));
+    vi.resetModules();
+
+    const { submitContributionForReview, moderateContributionSubmission } = await import(
+      '../services/creditsService'
+    );
+
+    const photoSub = await submitContributionForReview({
+      authorRole: 'contributor',
+      contributionType: 'destination_photo',
+      title: 'Photo: Gandikota Canyon',
+      state: 'Andhra Pradesh',
+      destinationId: 1,
+      evidenceNotes: 'Sunset view from fort ramparts',
+    });
+    expect(photoSub).toEqual({ ok: true, submissionId: 'sub-photo-1', error: null });
+
+    const photoApproved = await moderateContributionSubmission({
+      submissionId: 'sub-photo-1',
+      decision: 'approved',
+      note: 'Original photo verified',
+    });
+    expect(photoApproved).toEqual({ ok: true, status: 'approved', creditsAwarded: 10, error: null });
+
+    const photoRepeat = await moderateContributionSubmission({
+      submissionId: 'sub-photo-1',
+      decision: 'approved',
+      note: 'Duplicate click',
+    });
+    expect(photoRepeat.ok).toBe(false);
+
+    const photoRejected = await moderateContributionSubmission({
+      submissionId: 'sub-photo-2',
+      decision: 'rejected',
+      note: 'Blurry duplicate upload',
+    });
+    expect(photoRejected).toEqual({ ok: true, status: 'rejected', creditsAwarded: 0, error: null });
+
+    const reviewSub = await submitContributionForReview({
+      authorRole: 'traveller',
+      contributionType: 'travel_review',
+      title: 'Review: Hampi Ruins',
+      state: 'Karnataka',
+      destinationId: 2,
+      evidenceNotes: 'Visited morning hours, clear signage.',
+    });
+    expect(reviewSub).toEqual({ ok: true, submissionId: 'sub-review-1', error: null });
+
+    const reviewApproved = await moderateContributionSubmission({
+      submissionId: 'sub-review-1',
+      decision: 'approved',
+      note: 'Helpful first-hand travel review',
+    });
+    expect(reviewApproved).toEqual({ ok: true, status: 'approved', creditsAwarded: 10, error: null });
+
+    const reviewRejected = await moderateContributionSubmission({
+      submissionId: 'sub-review-2',
+      decision: 'rejected',
+      note: 'Promotional spam content',
+    });
+    expect(reviewRejected).toEqual({ ok: true, status: 'rejected', creditsAwarded: 0, error: null });
+  });
+
+  it('never awards KYC bonus for pending KYC or unconfigured/ordinary sessions', async () => {
+    const createChain = (result: unknown) => {
+      const chain: Record<string, unknown> = {
+        select: vi.fn(() => chain),
+        eq: vi.fn(() => chain),
+        order: vi.fn(() => chain),
+        limit: vi.fn(() => Promise.resolve(result)),
+        maybeSingle: vi.fn(() => Promise.resolve(result)),
+        then: (resolve: (v: unknown) => void) => Promise.resolve(result).then(resolve),
+      };
+      return chain;
+    };
+
+    const from = vi.fn((table: string) => {
+      if (table === 'credit_wallets') {
+        return createChain({
+          data: {
+            user_id: 'uid-pending-kyc',
+            available_credits: 0,
+            total_earned: 0,
+            total_redeemed: 0,
+            updated_at: '2027-01-01T10:00:00Z',
+          },
+          error: null,
+        });
+      }
+      if (table === 'contributor_kyc_verifications') {
+        return createChain({
+          data: {
+            status: 'pending',
+            provider: 'digio',
+            provider_reference_id: 'kyc-pending-1',
+            verified_at: null,
+            bonus_transaction_id: null,
+          },
+          error: null,
+        });
+      }
+      return createChain({ data: [], error: null });
+    });
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: { from },
+    }));
+    vi.resetModules();
+
+    const { fetchUserCreditsState } = await import('../services/creditsService');
+    const state = await fetchUserCreditsState('uid-pending-kyc');
+
+    expect(state.kycStatus.status).toBe('pending');
+    expect(state.kycStatus.bonusAwarded).toBe(false);
+    expect(state.wallet?.availableCredits).toBe(0);
+    expect(state.rewardConfigs.contributor_kyc_bonus.credits).toBe(25);
+  });
 });

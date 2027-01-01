@@ -138,7 +138,56 @@ export function YathraCreditsWallet({
             )}
           </div>
 
-          <div className="lg:col-span-5">
+          <div className="lg:col-span-5 space-y-4">
+            {creditsState.submissions.length > 0 && (
+              <div>
+                <h4 className="text-xs font-medium uppercase tracking-[0.1em] text-[#57534E]">
+                  Contribution Status &amp; Rewards
+                </h4>
+                <ul className="mt-2.5 divide-y divide-[#E6E0D5] rounded-md border border-[#E6E0D5]">
+                  {creditsState.submissions.slice(0, 6).map((sub) => {
+                    const rewardPreview =
+                      creditsState.rewardConfigs[sub.contributionType]?.credits ?? 10;
+                    return (
+                      <li key={sub.id} className="px-3.5 py-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-[#1C1917]">{sub.title}</p>
+                            <p className="mt-0.5 text-[11px] text-[#78716C]">
+                              {sub.contributionType.replace(/_/g, ' ')} ·{' '}
+                              {new Date(sub.createdAt).toLocaleDateString('en-IN', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                            </p>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium uppercase ${
+                              sub.status === 'approved'
+                                ? 'bg-[#1B4D3E]/10 text-[#1B4D3E]'
+                                : sub.status === 'rejected'
+                                  ? 'bg-[#8C2D2D]/10 text-[#8C2D2D]'
+                                  : 'bg-[#8A5A18]/10 text-[#8A5A18]'
+                            }`}
+                          >
+                            {sub.status === 'approved'
+                              ? `Approved (+${sub.creditsAwarded})`
+                              : sub.status === 'rejected'
+                                ? 'Rejected (0)'
+                                : `Pending (+${rewardPreview})`}
+                          </span>
+                        </div>
+                        {sub.reviewNote && (
+                          <p className="mt-1 text-[11px] text-[#57534E]">Note: {sub.reviewNote}</p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
             <div className="rounded-md bg-[#F2EFE9] p-4">
               <div className="flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]">
                 <Sparkles className="h-3.5 w-3.5" />

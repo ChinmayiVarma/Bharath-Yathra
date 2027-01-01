@@ -76,6 +76,8 @@ export function AdminDashboard({
   const [alertNoteDrafts, setAlertNoteDrafts] = useState<Record<string, string>>({});
   const [creditNoteDrafts, setCreditNoteDrafts] = useState<Record<string, string>>({});
   const [reversalDrafts, setReversalDrafts] = useState<Record<string, string>>({});
+  const [moderatingSubId, setModeratingSubId] = useState<string | null>(null);
+  const [reversingTxId, setReversingTxId] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   const superAdminAllowed = canManageGovtAdmins(user);
@@ -758,24 +760,34 @@ export function AdminDashboard({
                           <div className="flex flex-wrap gap-2">
                             <button
                               type="button"
-                              disabled={isOwn}
+                              disabled={isOwn || moderatingSubId === sub.id}
                               onClick={async () => {
-                                const res = await onModerateCreditSubmission(
-                                  sub.id,
-                                  'approved',
-                                  creditNoteDrafts[sub.id] ?? 'Approved after manual review.',
-                                );
-                                if (!res.ok) setError(res.error ?? 'Could not approve submission.');
-                                else setError('');
+                                if (moderatingSubId) return;
+                                setModeratingSubId(sub.id);
+                                try {
+                                  const res = await onModerateCreditSubmission(
+                                    sub.id,
+                                    'approved',
+                                    creditNoteDrafts[sub.id] ?? 'Approved after manual review.',
+                                  );
+                                  if (!res.ok) setError(res.error ?? 'Could not approve submission.');
+                                  else setError('');
+                                } finally {
+                                  setModeratingSubId(null);
+                                }
                               }}
                               className="inline-flex items-center gap-1 rounded-md bg-[#1B4D3E] px-3 py-1.5 text-xs font-medium text-[#FAF8F4] disabled:cursor-not-allowed disabled:opacity-45"
                             >
                               <Check className="h-3.5 w-3.5" />
-                              Approve (+{previewCredits} Credits)
+                              {moderatingSubId === sub.id
+                                ? 'Approving…'
+                                : `Approve (+${previewCredits} Credits)`}
                             </button>
                             <button
                               type="button"
+                              disabled={moderatingSubId === sub.id}
                               onClick={async () => {
+                                if (moderatingSubId) return;
                                 const note = (creditNoteDrafts[sub.id] ?? '').trim();
                                 if (note.length < 8) {
                                   setError(
@@ -783,18 +795,25 @@ export function AdminDashboard({
                                   );
                                   return;
                                 }
-                                const res = await onModerateCreditSubmission(
-                                  sub.id,
-                                  'rejected',
-                                  note,
-                                );
-                                if (!res.ok) setError(res.error ?? 'Could not reject submission.');
-                                else setError('');
+                                setModeratingSubId(sub.id);
+                                try {
+                                  const res = await onModerateCreditSubmission(
+                                    sub.id,
+                                    'rejected',
+                                    note,
+                                  );
+                                  if (!res.ok) setError(res.error ?? 'Could not reject submission.');
+                                  else setError('');
+                                } finally {
+                                  setModeratingSubId(null);
+                                }
                               }}
-                              className="inline-flex items-center gap-1 rounded-md border border-[#8C2D2D]/40 px-3 py-1.5 text-xs font-medium text-[#8C2D2D]"
+                              className="inline-flex items-center gap-1 rounded-md border border-[#8C2D2D]/40 px-3 py-1.5 text-xs font-medium text-[#8C2D2D] disabled:cursor-not-allowed disabled:opacity-45"
                             >
                               <X className="h-3.5 w-3.5" />
-                              Reject / Mark Duplicate
+                              {moderatingSubId === sub.id
+                                ? 'Rejecting…'
+                                : 'Reject / Mark Duplicate'}
                             </button>
                           </div>
                         </div>
@@ -852,19 +871,26 @@ export function AdminDashboard({
                           />
                           <button
                             type="button"
+                            disabled={reversingTxId === tx.id}
                             onClick={async () => {
+                              if (reversingTxId) return;
                               const reason = (reversalDrafts[tx.id] ?? '').trim();
                               if (reason.length < 8) {
                                 setError('Reversal reason must be at least 8 characters.');
                                 return;
                               }
-                              const res = await onReverseCreditTransaction(tx.id, reason);
-                              if (!res.ok) setError(res.error ?? 'Reversal failed.');
-                              else setError('');
+                              setReversingTxId(tx.id);
+                              try {
+                                const res = await onReverseCreditTransaction(tx.id, reason);
+                                if (!res.ok) setError(res.error ?? 'Reversal failed.');
+                                else setError('');
+                              } finally {
+                                setReversingTxId(null);
+                              }
                             }}
-                            className="rounded border border-[#8C2D2D]/40 px-2.5 py-1 text-[11px] font-medium text-[#8C2D2D]"
+                            className="rounded border border-[#8C2D2D]/40 px-2.5 py-1 text-[11px] font-medium text-[#8C2D2D] disabled:opacity-45"
                           >
-                            Reverse
+                            {reversingTxId === tx.id ? 'Reversing…' : 'Reverse'}
                           </button>
                         </>
                       )}

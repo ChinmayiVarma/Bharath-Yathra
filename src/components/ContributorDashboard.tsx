@@ -29,6 +29,13 @@ interface ContributorDashboardProps {
   creditsLoading?: boolean;
   onStartVerification: (flow: VerificationFlowKind) => void;
   onSubmitDestination: (submission: DestinationSubmission) => void;
+  onSubmitPhotoContribution?: (params: {
+    destinationId: string;
+    destinationName: string;
+    state: string;
+    photoLabel: string;
+    photoCount: number;
+  }) => void;
   onUpdateSubmission: (submission: DestinationSubmission) => void;
 }
 
@@ -48,10 +55,15 @@ export function ContributorDashboard({
   creditsLoading = false,
   onStartVerification,
   onSubmitDestination,
+  onSubmitPhotoContribution,
   onUpdateSubmission,
 }: ContributorDashboardProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
+  const [photoDestId, setPhotoDestId] = useState(destinations[0]?.id ?? '');
+  const [quickPhotoLabel, setQuickPhotoLabel] = useState('');
+  const [quickPhotoError, setQuickPhotoError] = useState('');
+  const [quickPhotoSuccess, setQuickPhotoSuccess] = useState('');
 
   const [name, setName] = useState('');
   const [state, setState] = useState('');
@@ -409,6 +421,86 @@ export function ContributorDashboard({
             bonusCredits={creditsState.rewardConfigs.contributor_kyc_bonus.credits}
             isSupabaseSession={user.authProvider === 'supabase'}
           />
+          {onSubmitPhotoContribution && (
+            <div className="rounded-lg border border-[#E6E0D5] bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-serif text-lg font-medium text-[#1C1917]">
+                    Submit Destination Photo (+{creditsState.rewardConfigs.destination_photo.credits} Credits on Approval)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#57534E]">
+                    Submit original heritage photo metadata for an existing destination. Credits are
+                    awarded only after admin/moderator approval.
+                  </p>
+                </div>
+              </div>
+              {quickPhotoError && (
+                <p role="alert" className="mt-3 rounded-md bg-[#8C2D2D]/10 px-3 py-2 text-xs text-[#8C2D2D]">
+                  {quickPhotoError}
+                </p>
+              )}
+              {quickPhotoSuccess && (
+                <p role="status" className="mt-3 rounded-md bg-[#1B4D3E]/10 px-3 py-2 text-xs text-[#1B4D3E]">
+                  {quickPhotoSuccess}
+                </p>
+              )}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setQuickPhotoError('');
+                  setQuickPhotoSuccess('');
+                  const target = destinations.find((d) => d.id === photoDestId);
+                  if (!target) {
+                    setQuickPhotoError('Select a destination for your photo submission.');
+                    return;
+                  }
+                  if (quickPhotoLabel.trim().length < 5) {
+                    setQuickPhotoError('Provide a clear photo description (at least 5 characters).');
+                    return;
+                  }
+                  onSubmitPhotoContribution({
+                    destinationId: target.id,
+                    destinationName: target.name,
+                    state: target.state,
+                    photoLabel: quickPhotoLabel.trim(),
+                    photoCount: Math.max(1, localPhotos.length || 1),
+                  });
+                  setQuickPhotoLabel('');
+                  setQuickPhotoSuccess(
+                    `Photo submission for "${target.name}" queued for moderation review (+${creditsState.rewardConfigs.destination_photo.credits} credits upon approval).`,
+                  );
+                }}
+                className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-12"
+              >
+                <select
+                  value={photoDestId}
+                  onChange={(e) => setPhotoDestId(e.target.value)}
+                  aria-label="Destination for photo submission"
+                  className="rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-xs sm:col-span-4"
+                >
+                  {destinations.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.state})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={quickPhotoLabel}
+                  onChange={(e) => setQuickPhotoLabel(e.target.value)}
+                  placeholder="Describe the original heritage photograph (min 5 chars)"
+                  aria-label="Original heritage photograph description"
+                  className="rounded-md border border-[#D6CEBE] bg-[#FAF8F4] px-3 py-2 text-xs sm:col-span-5"
+                />
+                <button
+                  type="submit"
+                  className="rounded-md bg-[#1E3A5F] px-4 py-2 text-xs font-medium text-[#FAF8F4] hover:bg-[#152B47] sm:col-span-3"
+                >
+                  Submit Photo for Review
+                </button>
+              </form>
+            </div>
+          )}
         </div>
       )}
 
