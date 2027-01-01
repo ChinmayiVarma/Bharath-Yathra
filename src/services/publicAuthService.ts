@@ -287,10 +287,16 @@ export async function sendPublicEmailOtp(params: {
     if (cleanPhone && isValidPhone(cleanPhone)) signupData.phone = cleanPhone;
   }
 
+  const emailRedirectTo =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : undefined;
+
   const { error } = await supabase.auth.signInWithOtp({
     email: cleanEmail,
     options: {
       shouldCreateUser,
+      emailRedirectTo,
       data: Object.keys(signupData).length > 0 ? signupData : undefined,
     },
   });

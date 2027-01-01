@@ -449,7 +449,9 @@ export function AuthModal({
         {(mode === 'login' || mode === 'signup') && step === 'otp' && (
           <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
             <p className="text-xs leading-relaxed text-[#57534E]">
-              Enter the 6-digit verification code sent to <strong>{email.trim().toLowerCase()}</strong>.
+              Enter the 6-digit verification code for <strong>{email.trim().toLowerCase()}</strong>.
+              If your email contains a confirmation link instead of a 6-digit code, click the link
+              to verify and sign in automatically.
             </p>
             <label className="block text-sm">
               <span className="font-medium text-[#1C1917]">6-Digit Verification Code</span>
