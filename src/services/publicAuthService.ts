@@ -16,6 +16,7 @@ export interface PublicOtpVerifyResult {
   account: UserAccount | null;
   error: string | null;
   retryable?: boolean;
+  passwordSaved?: boolean;
 }
 
 export interface FetchAuthenticatedAccountResult {
@@ -427,6 +428,232 @@ export async function verifyPublicEmailOtp(params: {
       account: applySignupPreservation(base, meta),
       error: null,
     };
+  }
+
+  return { ok: true, account: hydrated.account, error: null };
+}
+
+export const PUBLIC_PASSWORD_MIN_LENGTH = 8;
+
+export function validatePublicPassword(
+  password: string,
+  confirmPassword: string,
+): { valid: boolean; error: string | null } {
+  if (!password || password.length < PUBLIC_PASSWORD_MIN_LENGTH) {
+    return {
+      valid: false,
+      error: `Password must be at least ${PUBLIC_PASSWORD_MIN_LENGTH} characters long.`,
+    };
+  }
+  if (password !== confirmPassword) {
+    return { valid: false, error: 'Passwords do not match.' };
+  }
+  return { valid: true, error: null };
+}
+
+/**
+ * Signs in an existing public user with Supabase email + password (`signInWithPassword`).
+ * Never creates a new account and rejects unconfirmed email addresses.
+ */
+export async function signInPublicWithPassword(params: {
+  email: string;
+  password: string;
+}): Promise<PublicOtpVerifyResult> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    return { ok: false, account: null, error: 'Enter a valid email address.' };
+  }
+  if (!params.password) {
+    return { ok: false, account: null, error: 'Enter your password.' };
+  }
+  if (!isSupabaseConfigured() || !supabase) {
+    return {
+      ok: false,
+      account: null,
+      error:
+        'Supabase Auth is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to sign in.',
+    };
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password: params.password,
+  });
+
+  if (error || !data.user) {
+    const msg = error?.message ?? '';
+    if (/invalid login credentials|invalid_credentials/i.test(msg)) {
+      return { ok: false, account: null, error: 'Invalid email or password.' };
+    }
+    if (/email not confirmed/i.test(msg)) {
+      return {
+        ok: false,
+        account: null,
+        error: 'Please verify your email address before signing in.',
+      };
+    }
+    return { ok: false, account: null, error: msg || 'Unable to sign in.' };
+  }
+
+  if (!data.user.email_confirmed_at) {
+    await supabase.auth.signOut();
+    return {
+      ok: false,
+      account: null,
+      error: 'Please verify your email address before signing in.',
+    };
+  }
+
+  const hydrated = await fetchAuthenticatedUserAccountResult(undefined, data.user);
+  if (hydrated.status === 'error') {
+    return {
+      ok: false,
+      account: null,
+      error:
+        hydrated.error ??
+        'Signed in, but we could not load your account roles from the database. Please retry.',
+      retryable: true,
+    };
+  }
+
+  if (!hydrated.account) {
+    const meta = extractSafeSignupMetadata(data.user.user_metadata);
+    const base = buildDefaultTravellerAccount(
+      data.user.id,
+      data.user.email ?? cleanEmail,
+      meta.name,
+      data.user.created_at,
+    );
+    return { ok: true, account: applySignupPreservation(base, meta), error: null };
+  }
+
+  return { ok: true, account: hydrated.account, error: null };
+}
+
+/**
+ * Completes password setup on an already OTP-verified Supabase Auth session.
+ * Never logs or persists the password in browser storage.
+ */
+export async function completePublicSignupPassword(params: {
+  expectedEmail: string;
+  password: string;
+  confirmPassword: string;
+  fullName?: string;
+  skipPasswordUpdate?: boolean;
+}): Promise<PublicOtpVerifyResult> {
+  const cleanExpectedEmail = params.expectedEmail.trim().toLowerCase();
+  if (!isValidEmail(cleanExpectedEmail)) {
+    return {
+      ok: false,
+      account: null,
+      error: 'A valid verified email address is required before creating a password.',
+    };
+  }
+
+  if (!params.skipPasswordUpdate) {
+    const check = validatePublicPassword(params.password, params.confirmPassword);
+    if (!check.valid) {
+      return { ok: false, account: null, error: check.error };
+    }
+  } else if (!params.password || params.password.length < PUBLIC_PASSWORD_MIN_LENGTH) {
+    return {
+      ok: false,
+      account: null,
+      error: `Enter your password (at least ${PUBLIC_PASSWORD_MIN_LENGTH} characters) to verify and finish setup.`,
+    };
+  }
+  if (!isSupabaseConfigured() || !supabase) {
+    return { ok: false, account: null, error: 'Supabase Auth is not configured.' };
+  }
+
+  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+  const user = sessionData.session?.user;
+  if (sessionErr || !user || !user.email_confirmed_at) {
+    return {
+      ok: false,
+      account: null,
+      error: 'Verify your email with the 6-digit OTP before setting a password.',
+    };
+  }
+
+  const sessionEmail = user.email?.trim().toLowerCase() ?? '';
+  if (!sessionEmail || sessionEmail !== cleanExpectedEmail) {
+    return {
+      ok: false,
+      account: null,
+      error: 'The active verified session email does not match your signup email. Please verify your email again.',
+    };
+  }
+
+  let activeUser = user;
+  if (params.skipPasswordUpdate) {
+    const { data: verifyData, error: verifyErr } = await supabase.auth.signInWithPassword({
+      email: cleanExpectedEmail,
+      password: params.password,
+    });
+    const verifiedEmail = verifyData?.user?.email?.trim().toLowerCase() ?? '';
+    if (
+      verifyErr ||
+      !verifyData?.user ||
+      !verifyData.user.email_confirmed_at ||
+      verifyData.user.id !== user.id ||
+      verifiedEmail !== cleanExpectedEmail
+    ) {
+      return {
+        ok: false,
+        account: null,
+        error:
+          verifyErr?.message && /invalid login credentials/i.test(verifyErr.message)
+            ? 'Could not verify your saved password. Please check your password or sign in.'
+            : 'Could not verify your saved password for this confirmed email. Please try again.',
+      };
+    }
+    activeUser = verifyData.user;
+  } else {
+    const { data, error } = await supabase.auth.updateUser({ password: params.password });
+    if (error || !data.user) {
+      return {
+        ok: false,
+        account: null,
+        error: error?.message ?? 'Could not save your password. Please try again.',
+      };
+    }
+    activeUser = data.user;
+  }
+
+  const cleanName = params.fullName?.trim();
+  const hydrated = await fetchAuthenticatedUserAccountResult(cleanName, activeUser);
+  if (hydrated.status === 'error') {
+    return {
+      ok: false,
+      account: null,
+      passwordSaved: true,
+      error:
+        'Your password was saved, but we could not load your profile yet. Retry below or sign in with your new password.',
+      retryable: true,
+    };
+  }
+
+  if (cleanName && cleanName.length >= 2) {
+    try {
+      const syncRes = await updateAuthenticatedUserProfile({ fullName: cleanName });
+      if (syncRes.ok && hydrated.account) {
+        hydrated.account = { ...hydrated.account, name: cleanName };
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  if (!hydrated.account) {
+    const meta = extractSafeSignupMetadata(activeUser.user_metadata);
+    const base = buildDefaultTravellerAccount(
+      activeUser.id,
+      activeUser.email ?? '',
+      meta.name ?? cleanName,
+      activeUser.created_at,
+    );
+    return { ok: true, account: applySignupPreservation(base, meta), error: null };
   }
 
   return { ok: true, account: hydrated.account, error: null };

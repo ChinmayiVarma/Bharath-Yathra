@@ -778,4 +778,441 @@ describe('publicAuthService (src/services/publicAuthService.ts)', () => {
       getDefaultRoleForAccount({ ...base, roles: { ...base.roles, admin: 'super_admin' } }),
     ).toBe('admin');
   });
+
+  it('supports password-based public Sign In, rejects invalid credentials and unconfirmed emails, and completes verified-email password signup', async () => {
+    const signInWithPassword = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          user: {
+            id: 'uid-pw-1',
+            email: 'traveller@example.com',
+            email_confirmed_at: '2026-06-01T00:00:00Z',
+            created_at: '2026-06-01T00:00:00Z',
+            user_metadata: { full_name: 'Asha' },
+          },
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { user: null },
+        error: { message: 'Invalid login credentials' },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          user: {
+            id: 'uid-unconfirmed',
+            email: 'unconfirmed@example.com',
+            email_confirmed_at: null,
+          },
+        },
+        error: null,
+      });
+
+    const signOut = vi.fn().mockResolvedValue({ error: null });
+    const updateUser = vi.fn().mockResolvedValue({
+      data: {
+        user: {
+          id: 'uid-pw-1',
+          email: 'traveller@example.com',
+          email_confirmed_at: '2026-06-01T00:00:00Z',
+          created_at: '2026-06-01T00:00:00Z',
+          user_metadata: { full_name: 'Asha' },
+        },
+      },
+      error: null,
+    });
+    const getSession = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { session: null }, error: null })
+      .mockResolvedValueOnce({
+        data: {
+          session: {
+            user: {
+              id: 'uid-pw-1',
+              email: 'traveller@example.com',
+              email_confirmed_at: '2026-06-01T00:00:00Z',
+            },
+          },
+        },
+        error: null,
+      });
+
+    const mockClient = createMockSupabase({ getSession, updateUser });
+    (mockClient.auth as Record<string, unknown>).signInWithPassword = signInWithPassword;
+    (mockClient.auth as Record<string, unknown>).signOut = signOut;
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const {
+      signInPublicWithPassword,
+      validatePublicPassword,
+      completePublicSignupPassword,
+    } = await import('../services/publicAuthService');
+
+    // Password validation
+    expect(validatePublicPassword('short', 'short').valid).toBe(false);
+    expect(validatePublicPassword('StrongPass1', 'Mismatch1').valid).toBe(false);
+    expect(validatePublicPassword('StrongPass1', 'StrongPass1').valid).toBe(true);
+
+    // 1. Valid password sign in
+    const okSignIn = await signInPublicWithPassword({
+      email: 'traveller@example.com',
+      password: 'StrongPass1',
+    });
+    expect(okSignIn.ok).toBe(true);
+    expect(okSignIn.account?.email).toBe('traveller@example.com');
+
+    // 2. Incorrect password
+    const badPw = await signInPublicWithPassword({
+      email: 'traveller@example.com',
+      password: 'WrongPassword',
+    });
+    expect(badPw.ok).toBe(false);
+    expect(badPw.error).toBe('Invalid email or password.');
+
+    // 3. Unconfirmed email rejected & signed out
+    const unconfirmed = await signInPublicWithPassword({
+      email: 'unconfirmed@example.com',
+      password: 'StrongPass1',
+    });
+    expect(unconfirmed.ok).toBe(false);
+    expect(unconfirmed.error).toMatch(/verify your email/i);
+    expect(signOut).toHaveBeenCalled();
+
+    // 4. Signup password setup blocked when session is not verified
+    const unverifiedSetup = await completePublicSignupPassword({
+      expectedEmail: 'traveller@example.com',
+      password: 'StrongPass1',
+      confirmPassword: 'StrongPass1',
+      fullName: 'Asha',
+    });
+    expect(unverifiedSetup.ok).toBe(false);
+    expect(unverifiedSetup.error).toMatch(/Verify your email/i);
+
+    // 5. Signup password setup succeeds on verified OTP session matching expectedEmail
+    const verifiedSetup = await completePublicSignupPassword({
+      expectedEmail: 'TRAVELLER@example.com',
+      password: 'StrongPass1',
+      confirmPassword: 'StrongPass1',
+      fullName: 'Asha',
+    });
+    expect(verifiedSetup.ok).toBe(true);
+    expect(updateUser).toHaveBeenCalledWith({ password: 'StrongPass1' });
+    expect(verifiedSetup.account?.name).toBe('Asha');
+
+    // 6. Mismatched expectedEmail vs active session email is rejected
+    getSession.mockResolvedValueOnce({
+      data: {
+        session: {
+          user: {
+            id: 'uid-pw-1',
+            email: 'traveller@example.com',
+            email_confirmed_at: '2026-06-01T00:00:00Z',
+          },
+        },
+      },
+      error: null,
+    });
+    const mismatchSetup = await completePublicSignupPassword({
+      expectedEmail: 'other@example.com',
+      password: 'StrongPass1',
+      confirmPassword: 'StrongPass1',
+      fullName: 'Asha',
+    });
+    expect(mismatchSetup.ok).toBe(false);
+    expect(mismatchSetup.error).toMatch(/does not match/i);
+  });
+
+  it('reports passwordSaved: true when updateUser succeeds but profile hydration fails, allowing safe retry', async () => {
+    const getSession = vi.fn().mockResolvedValue({
+      data: {
+        session: {
+          user: {
+            id: 'uid-retry',
+            email: 'retry@example.com',
+            email_confirmed_at: '2026-06-01T00:00:00Z',
+          },
+        },
+      },
+      error: null,
+    });
+    const updateUser = vi.fn().mockResolvedValue({
+      data: {
+        user: {
+          id: 'uid-retry',
+          email: 'retry@example.com',
+          email_confirmed_at: '2026-06-01T00:00:00Z',
+          created_at: '2026-06-01T00:00:00Z',
+          user_metadata: { full_name: 'Retry User' },
+        },
+      },
+      error: null,
+    });
+
+    const signInWithPassword = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: { user: null },
+        error: { message: 'Invalid login credentials' },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          user: {
+            id: 'uid-retry',
+            email: 'retry@example.com',
+            email_confirmed_at: null,
+          },
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          user: {
+            id: 'uid-retry',
+            email: 'other@example.com',
+            email_confirmed_at: '2026-06-01T00:00:00Z',
+          },
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          user: {
+            id: 'uid-different',
+            email: 'retry@example.com',
+            email_confirmed_at: '2026-06-01T00:00:00Z',
+          },
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          user: {
+            id: 'uid-retry',
+            email: 'retry@example.com',
+            email_confirmed_at: '2026-06-01T00:00:00Z',
+            created_at: '2026-06-01T00:00:00Z',
+            user_metadata: { full_name: 'Retry User' },
+          },
+        },
+        error: null,
+      });
+
+    const mockClient = createMockSupabase({
+      getSession,
+      updateUser,
+      profileResult: { data: null, error: { message: 'Temporary DB outage' } },
+      rolesResult: { data: null, error: { message: 'Temporary DB outage' } },
+    });
+    (mockClient.auth as Record<string, unknown>).signInWithPassword = signInWithPassword;
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { completePublicSignupPassword } = await import('../services/publicAuthService');
+    const partialRes = await completePublicSignupPassword({
+      expectedEmail: 'retry@example.com',
+      password: 'StrongPass1',
+      confirmPassword: 'StrongPass1',
+      fullName: 'Retry User',
+    });
+
+    expect(partialRes.ok).toBe(false);
+    expect(partialRes.passwordSaved).toBe(true);
+    expect(partialRes.retryable).toBe(true);
+    expect(partialRes.error).toMatch(/password was saved/i);
+
+    // Retry with skipPasswordUpdate: true verifies password via signInWithPassword
+    updateUser.mockClear();
+    const emptyPwRetry = await completePublicSignupPassword({
+      expectedEmail: 'retry@example.com',
+      password: '',
+      confirmPassword: '',
+      fullName: 'Retry User',
+      skipPasswordUpdate: true,
+    });
+    expect(emptyPwRetry.ok).toBe(false);
+    expect(signInWithPassword).not.toHaveBeenCalled();
+
+    const wrongPwRetry = await completePublicSignupPassword({
+      expectedEmail: 'retry@example.com',
+      password: 'WrongPassword1',
+      confirmPassword: 'WrongPassword1',
+      fullName: 'Retry User',
+      skipPasswordUpdate: true,
+    });
+    expect(wrongPwRetry.ok).toBe(false);
+
+    const unconfirmedRetry = await completePublicSignupPassword({
+      expectedEmail: 'retry@example.com',
+      password: 'StrongPass1',
+      confirmPassword: 'StrongPass1',
+      fullName: 'Retry User',
+      skipPasswordUpdate: true,
+    });
+    expect(unconfirmedRetry.ok).toBe(false);
+
+    const mismatchRetry = await completePublicSignupPassword({
+      expectedEmail: 'retry@example.com',
+      password: 'StrongPass1',
+      confirmPassword: 'StrongPass1',
+      fullName: 'Retry User',
+      skipPasswordUpdate: true,
+    });
+    expect(mismatchRetry.ok).toBe(false);
+
+    const idMismatchRetry = await completePublicSignupPassword({
+      expectedEmail: 'retry@example.com',
+      password: 'StrongPass1',
+      confirmPassword: 'StrongPass1',
+      fullName: 'Retry User',
+      skipPasswordUpdate: true,
+    });
+    expect(idMismatchRetry.ok).toBe(false);
+
+    const fromMock = (mockClient as { from: ReturnType<typeof vi.fn> }).from;
+    fromMock.mockImplementation((table: string) => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: () =>
+            Promise.resolve(
+              table === 'profiles'
+                ? { data: { id: 'uid-retry', full_name: 'Retry User', email: 'retry@example.com' }, error: null }
+                : { data: null, error: null },
+            ),
+          then: (resolve: (v: unknown) => void) =>
+            resolve({ data: [{ roles: { role_name: 'traveller' } }], error: null }),
+        }),
+      }),
+      update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+    }));
+
+    const retryRes = await completePublicSignupPassword({
+      expectedEmail: 'retry@example.com',
+      password: 'StrongPass1',
+      confirmPassword: 'StrongPass1',
+      fullName: 'Retry User',
+      skipPasswordUpdate: true,
+    });
+    expect(retryRes.ok).toBe(true);
+    expect(signInWithPassword).toHaveBeenCalledWith({
+      email: 'retry@example.com',
+      password: 'StrongPass1',
+    });
+    expect(updateUser).not.toHaveBeenCalledWith(
+      expect.objectContaining({ password: expect.anything() }),
+    );
+    expect(retryRes.account?.email).toBe('retry@example.com');
+  });
+
+  it('handles network failures cleanly across signInPublicWithPassword and sendPublicEmailOtp', async () => {
+    const signInWithPassword = vi.fn().mockRejectedValue(new Error('Failed to fetch'));
+    const signInWithOtp = vi.fn().mockRejectedValue(new Error('Network timeout'));
+
+    const mockClient = createMockSupabase({ signInWithOtp });
+    (mockClient.auth as Record<string, unknown>).signInWithPassword = signInWithPassword;
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { signInPublicWithPassword, sendPublicEmailOtp } = await import(
+      '../services/publicAuthService'
+    );
+
+    await expect(
+      signInPublicWithPassword({ email: 'user@example.com', password: 'StrongPass1' }),
+    ).rejects.toThrow('Failed to fetch');
+    await expect(
+      sendPublicEmailOtp({ email: 'user@example.com', mode: 'signup' }),
+    ).rejects.toThrow('Network timeout');
+  });
+
+  it('returns retryable: true when signInPublicWithPassword succeeds but DB hydration fails, allowing session recovery or sign-out', async () => {
+    const signInWithPassword = vi.fn().mockResolvedValue({
+      data: {
+        user: {
+          id: 'uid-hydrate-fail',
+          email: 'traveller@example.com',
+          email_confirmed_at: '2026-06-01T00:00:00Z',
+        },
+      },
+      error: null,
+    });
+    const getSession = vi.fn().mockResolvedValue({
+      data: {
+        session: {
+          user: {
+            id: 'uid-hydrate-fail',
+            email: 'traveller@example.com',
+            email_confirmed_at: '2026-06-01T00:00:00Z',
+          },
+        },
+      },
+      error: null,
+    });
+
+    const mockClient = createMockSupabase({
+      getSession,
+      profileResult: { data: null, error: { message: 'Temporary DB outage' } },
+      rolesResult: { data: null, error: { message: 'Temporary DB outage' } },
+    });
+    (mockClient.auth as Record<string, unknown>).signInWithPassword = signInWithPassword;
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: mockClient,
+    }));
+    vi.resetModules();
+
+    const { signInPublicWithPassword, fetchAuthenticatedUserAccountResult } = await import(
+      '../services/publicAuthService'
+    );
+
+    const loginRes = await signInPublicWithPassword({
+      email: 'traveller@example.com',
+      password: 'StrongPass1',
+    });
+    expect(loginRes.ok).toBe(false);
+    expect(loginRes.retryable).toBe(true);
+    expect(loginRes.account).toBeNull();
+
+    // Recover once DB is reachable again
+    const fromMock = (mockClient as { from: ReturnType<typeof vi.fn> }).from;
+    fromMock.mockImplementation((table: string) => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: () =>
+            Promise.resolve(
+              table === 'profiles'
+                ? {
+                    data: {
+                      id: 'uid-hydrate-fail',
+                      full_name: 'Traveller',
+                      email: 'traveller@example.com',
+                    },
+                    error: null,
+                  }
+                : { data: null, error: null },
+            ),
+          then: (resolve: (v: unknown) => void) =>
+            resolve({ data: [{ roles: { role_name: 'traveller' } }], error: null }),
+        }),
+      }),
+    }));
+
+    const retryRes = await fetchAuthenticatedUserAccountResult();
+    expect(retryRes.status).toBe('ok');
+    expect(retryRes.account?.email).toBe('traveller@example.com');
+  });
 });
