@@ -95,7 +95,18 @@ export function AdminDashboard({
     (a) => superAdminAllowed || canModerateAlert(user, a.state),
   );
 
-  const pendingSubs = visibleSubmissions.filter((s) => s.status === 'Pending Review').length;
+  const localPendingSubs = visibleSubmissions.filter((s) => s.status === 'Pending Review');
+  const localPendingKeys = new Set(
+    localPendingSubs.map((s) => `${s.name.trim().toLowerCase()}::${s.state.trim().toLowerCase()}`),
+  );
+  const dbPendingDestinationCount = creditSubmissions.filter((s) => {
+    if (s.contributionType !== 'destination_submission' || s.status !== 'pending') return false;
+    const inJurisdiction = superAdminAllowed || (s.state ? canModerateDestination(user, s.state) : false);
+    if (!inJurisdiction) return false;
+    const key = `${s.title.trim().toLowerCase()}::${(s.state ?? '').trim().toLowerCase()}`;
+    return !localPendingKeys.has(key);
+  }).length;
+  const pendingSubs = localPendingSubs.length + dbPendingDestinationCount;
   const pendingRevs = visibleReviews.filter((r) => r.status === 'Pending Review').length;
   const pendingAlerts = visibleAlerts.filter((a) => a.status === 'Pending Review').length;
   const pendingGovt = govtRequests.filter((g) => g.status === 'Pending Approval').length;
@@ -217,7 +228,15 @@ export function AdminDashboard({
         )}
       </div>
 
-      <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div
+        className={`mt-6 grid grid-cols-2 gap-4 ${superAdminAllowed ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}
+      >
+        <div className="rounded-md bg-[#F2EFE9] p-4">
+          <p className="font-mono text-2xl font-medium text-[#1C1917] tabular-nums">
+            {destinations.length}
+          </p>
+          <p className="text-xs text-[#57534E]">Published destinations</p>
+        </div>
         <div className="rounded-md bg-[#F2EFE9] p-4">
           <p className="font-mono text-2xl font-medium text-[#1C1917] tabular-nums">{pendingSubs}</p>
           <p className="text-xs text-[#57534E]">Pending destinations</p>

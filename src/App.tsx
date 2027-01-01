@@ -758,6 +758,18 @@ export function App() {
     }
   }, [loadLearningContent]);
 
+  const refreshDestinations = useCallback(async () => {
+    if (!isSupabaseConfigured()) return;
+    setDestinationsLoading(true);
+    const res = await fetchApprovedDestinations();
+    if (res.source === 'supabase') {
+      setDestinations(res.destinations);
+      setMapSelectedId((prev) => prev ?? res.destinations[0]?.id ?? null);
+    }
+    setDestinationsError(res.error);
+    setDestinationsLoading(false);
+  }, []);
+
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
     let cancelled = false;
@@ -868,11 +880,11 @@ export function App() {
       }
       const res = await moderateContributionSubmission({ submissionId, decision, note });
       if (res.ok) {
-        await refreshCredits();
+        await Promise.all([refreshCredits(), refreshDestinations()]);
       }
       return { ok: res.ok, error: res.error };
     },
-    [currentUser, refreshCredits],
+    [currentUser, refreshCredits, refreshDestinations],
   );
 
   const handleReverseCreditTransaction = useCallback(
@@ -1816,7 +1828,11 @@ export function App() {
           evidenceNotes: enriched.references || 'Submitted via Contributor workspace',
           payload: {
             district: enriched.district,
+            region: enriched.region,
             category: enriched.category,
+            description: enriched.description,
+            history: enriched.historicalContext || enriched.description,
+            nearest_transit: enriched.nearestTransit || null,
             lat: enriched.lat,
             lon: enriched.lon,
           },
