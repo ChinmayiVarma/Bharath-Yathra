@@ -206,8 +206,13 @@ export async function signInAdminWithSupabase(
   return verified;
 }
 
-export async function signOutAdminFromSupabase(): Promise<void> {
-  if (isSupabaseConfigured() && supabase) {
-    await supabase.auth.signOut();
+export async function signOutAdminFromSupabase(): Promise<{ ok: boolean; error: string | null }> {
+  if (!isSupabaseConfigured() || !supabase) {
+    return { ok: true, error: null };
   }
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    return { ok: false, error: error.message || 'Sign out failed. Please try again.' };
+  }
+  return { ok: true, error: null };
 }

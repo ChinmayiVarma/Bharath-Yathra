@@ -757,4 +757,25 @@ describe('publicAuthService (src/services/publicAuthService.ts)', () => {
     expect(canAccessDashboardRole(okRes.account!, 'contributor')).toBe(false);
     expect(canAccessDashboardRole(okRes.account!, 'reviewer')).toBe(false);
   });
+
+  it('resolves role-appropriate default dashboard entries for all account roles', () => {
+    const base = buildDefaultTravellerAccount('u-1', 'user@example.com');
+    expect(getDefaultRoleForAccount(base)).toBe('traveller');
+
+    expect(
+      getDefaultRoleForAccount({ ...base, roles: { ...base.roles, student: 'verified' } }),
+    ).toBe('student');
+    expect(
+      getDefaultRoleForAccount({ ...base, roles: { ...base.roles, reviewer: 'basic' } }),
+    ).toBe('reviewer');
+    expect(
+      getDefaultRoleForAccount({ ...base, roles: { ...base.roles, contributor: true } }),
+    ).toBe('contributor');
+    expect(
+      getDefaultRoleForAccount({ ...base, roles: { ...base.roles, admin: 'govt_admin' } }),
+    ).toBe('admin');
+    expect(
+      getDefaultRoleForAccount({ ...base, roles: { ...base.roles, admin: 'super_admin' } }),
+    ).toBe('admin');
+  });
 });

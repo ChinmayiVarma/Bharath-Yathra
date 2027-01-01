@@ -1410,17 +1410,37 @@ export function App() {
     showNotice('success', `Signed in as ${account.name} (${roleLabel}).`);
   };
 
-  const handleLogout = () => {
-    pendingSignupRef.current = null;
-    setAuthHydrationError(null);
-    setAuthHydrating(false);
-    setSupabaseAdminAccount(null);
-    void signOutAdminFromSupabase();
-    setSessionUserId(null);
-    setActiveRole('traveller');
-    setSavedOnly(false);
-    setBannerNotice(null);
-    navigateScreen('home');
+  const logoutPendingRef = useRef(false);
+
+  const handleLogout = async () => {
+    if (logoutPendingRef.current) return;
+    logoutPendingRef.current = true;
+    try {
+      if (currentUser?.authProvider === 'supabase') {
+        const res = await signOutAdminFromSupabase();
+        if (!res.ok) {
+          showNotice('error', res.error ?? 'Could not sign out from Supabase. Please try again.');
+          return;
+        }
+      }
+      pendingSignupRef.current = null;
+      setAuthHydrationError(null);
+      setAuthHydrating(false);
+      setSupabaseAdminAccount(null);
+      setSessionUserId(null);
+      setActiveRole('traveller');
+      setSavedOnly(false);
+      setBannerNotice(null);
+      navigateScreen('home');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not complete sign out. Please try again.';
+      showNotice('error', msg);
+    } finally {
+      logoutPendingRef.current = false;
+    }
   };
 
   // Reset Demo Data (confirmed via accessible dialog, never window.confirm)
@@ -2616,22 +2636,44 @@ export function App() {
             ))}
           </nav>
 
-          {currentUser ? (
-            <button
-              type="button"
-              onClick={() => navigateScreen('dashboard')}
-              className="rounded-md bg-[#1E3A5F] px-4 py-2 text-xs font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] whitespace-nowrap shrink-0 sm:text-sm"
-            >
-              Dashboard
-            </button>
+          {authHydrating && !currentUser ? (
+            <span className="text-xs font-medium text-[#57534E] whitespace-nowrap shrink-0">
+              Checking session…
+            </span>
+          ) : currentUser ? (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigateScreen('dashboard', getDefaultRoleForAccount(currentUser))}
+                className="rounded-md bg-[#1E3A5F] px-3.5 py-2 text-xs font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] whitespace-nowrap shrink-0 sm:px-4 sm:text-sm"
+              >
+                Dashboard
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-xs font-medium text-[#57534E] transition-colors hover:border-[#8C2D2D]/40 hover:text-[#8C2D2D] whitespace-nowrap shrink-0 sm:text-sm"
+              >
+                Sign Out
+              </button>
+            </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => setAuthModal({ open: true, mode: 'login', targetRole: null })}
-              className="rounded-md bg-[#1E3A5F] px-4 py-2 text-xs font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] whitespace-nowrap shrink-0 sm:text-sm"
-            >
-              Sign In
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAuthModal({ open: true, mode: 'login', targetRole: null })}
+                className="rounded-md border border-[#D6CEBE] bg-white px-3 py-2 text-xs font-medium text-[#1C1917] transition-colors hover:bg-[#F2EFE9] whitespace-nowrap shrink-0 sm:px-3.5 sm:text-sm"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthModal({ open: true, mode: 'signup', targetRole: null })}
+                className="rounded-md bg-[#1E3A5F] px-3 py-2 text-xs font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] whitespace-nowrap shrink-0 sm:px-3.5 sm:text-sm"
+              >
+                Sign Up
+              </button>
+            </div>
           )}
         </div>
 
@@ -2765,11 +2807,13 @@ export function App() {
           <HomeView
             destinations={destinations}
             currentUser={currentUser}
+            authHydrating={authHydrating}
             onSelectCategory={handleSelectCategory}
             onExploreAsGuest={() => navigateScreen('explore')}
             onOpenAuth={(mode, targetRole) =>
               setAuthModal({ open: true, mode, targetRole: targetRole ?? null })
             }
+            onLogout={handleLogout}
             onSelectDestination={setDrawerDestId}
           />
         )}

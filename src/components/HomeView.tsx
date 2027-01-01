@@ -1,17 +1,19 @@
-import { ArrowRight, BookOpen, Compass, MapPinPlus, UserCheck } from 'lucide-react';
+import { ArrowRight, BookOpen, Compass, LogOut, MapPinPlus, UserCheck } from 'lucide-react';
 import type { Destination } from '../types';
 import type { RoleCategory, UserAccount } from '../types/rbac';
 import { HERO_IMAGE } from '../data/destinations';
 import { ROLE_CATEGORIES } from '../data/rbacSeed';
 import { DestinationMedia } from './DestinationMedia';
-import { isAuthorizedAdmin } from '../utils/permissions';
+import { getDefaultRoleForAccount } from '../services/publicAuthService';
 
 interface HomeViewProps {
   destinations: Destination[];
   currentUser: UserAccount | null;
+  authHydrating?: boolean;
   onSelectCategory: (category: RoleCategory) => void;
   onExploreAsGuest: () => void;
   onOpenAuth: (mode: 'login' | 'signup', targetRole?: RoleCategory) => void;
+  onLogout: () => void;
   onSelectDestination: (id: string) => void;
 }
 
@@ -25,9 +27,11 @@ const CATEGORY_ICONS: Record<Exclude<RoleCategory, 'admin'>, typeof BookOpen> = 
 export function HomeView({
   destinations,
   currentUser,
+  authHydrating = false,
   onSelectCategory,
   onExploreAsGuest,
   onOpenAuth,
+  onLogout,
   onSelectDestination,
 }: HomeViewProps) {
   const featured = destinations.filter((d) => Boolean(d.image)).slice(1, 5);
@@ -54,22 +58,24 @@ export function HomeView({
 
             <div className="mt-8 space-y-4">
               <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={onExploreAsGuest}
-                  className="inline-flex items-center gap-2 rounded-md bg-[#1E3A5F] px-5 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] whitespace-nowrap shrink-0"
-                >
-                  Explore Without Account
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-                {!currentUser ? (
+                {authHydrating && !currentUser ? (
+                  <span className="text-sm text-[#57534E]">Restoring session…</span>
+                ) : !currentUser ? (
                   <>
+                    <button
+                      type="button"
+                      onClick={onExploreAsGuest}
+                      className="inline-flex items-center gap-2 rounded-md bg-[#1E3A5F] px-5 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] whitespace-nowrap shrink-0"
+                    >
+                      Explore Without an Account
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => onOpenAuth('signup')}
                       className="rounded-md border border-[#D6CEBE] bg-white px-4 py-2.5 text-sm font-medium text-[#1C1917] transition-colors hover:bg-[#F2EFE9] whitespace-nowrap shrink-0"
                     >
-                      Create Account
+                      Sign Up
                     </button>
                     <button
                       type="button"
@@ -80,25 +86,24 @@ export function HomeView({
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSelectCategory(
-                        isAuthorizedAdmin(currentUser)
-                          ? 'admin'
-                          : currentUser.roles.contributor
-                            ? 'contributor'
-                            : currentUser.roles.reviewer !== 'none'
-                              ? 'reviewer'
-                              : currentUser.roles.student !== 'none'
-                                ? 'student'
-                                : 'traveller',
-                      )
-                    }
-                    className="rounded-md border border-[#D6CEBE] bg-white px-4 py-2.5 text-sm font-medium text-[#1C1917] transition-colors hover:bg-[#F2EFE9] whitespace-nowrap shrink-0"
-                  >
-                    Open My Dashboard ({currentUser.name.split(' ')[0]})
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onSelectCategory(getDefaultRoleForAccount(currentUser))}
+                      className="inline-flex items-center gap-2 rounded-md bg-[#1E3A5F] px-5 py-2.5 text-sm font-medium text-[#FAF8F4] transition-colors hover:bg-[#152B47] whitespace-nowrap shrink-0"
+                    >
+                      Open My Dashboard ({currentUser.name.split(' ')[0]})
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onLogout}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#D6CEBE] bg-white px-4 py-2.5 text-sm font-medium text-[#57534E] transition-colors hover:border-[#8C2D2D]/40 hover:text-[#8C2D2D] whitespace-nowrap shrink-0"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      Sign Out
+                    </button>
+                  </>
                 )}
               </div>
               <p className="text-xs text-[#78716C]">

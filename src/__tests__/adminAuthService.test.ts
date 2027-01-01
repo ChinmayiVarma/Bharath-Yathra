@@ -85,4 +85,24 @@ describe('adminAuthService (src/services/adminAuthService.ts)', () => {
     expect(isAuthorizedAdmin(ordinaryUser)).toBe(false);
     expect(canAccessDashboardRole(ordinaryUser, 'admin')).toBe(false);
   });
+
+  it('reports Supabase sign-out success and errors cleanly', async () => {
+    const signOut = vi
+      .fn()
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: { message: 'Network unavailable' } });
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      supabase: { auth: { signOut } },
+    }));
+    vi.resetModules();
+
+    const { signOutAdminFromSupabase } = await import('../services/adminAuthService');
+    await expect(signOutAdminFromSupabase()).resolves.toEqual({ ok: true, error: null });
+    await expect(signOutAdminFromSupabase()).resolves.toEqual({
+      ok: false,
+      error: 'Network unavailable',
+    });
+  });
 });
