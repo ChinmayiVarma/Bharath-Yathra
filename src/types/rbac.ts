@@ -161,6 +161,85 @@ export type AppScreen =
   | 'learn'
   | 'dashboard';
 
+export type CreditRewardKey =
+  | 'quiz_pass'
+  | 'contributor_kyc_bonus'
+  | 'destination_submission'
+  | 'destination_photo'
+  | 'travel_review'
+  | 'travel_tip'
+  | 'safety_info'
+  | 'info_correction';
+
+export type CreditTxType =
+  | 'quiz_reward'
+  | 'contribution_reward'
+  | 'kyc_bonus'
+  | 'admin_reversal'
+  | 'redemption';
+
+export interface CreditRewardConfig {
+  rewardKey: CreditRewardKey;
+  label: string;
+  credits: number;
+  isActive: boolean;
+}
+
+export interface CreditWallet {
+  userId: string;
+  availableCredits: number;
+  totalEarned: number;
+  totalRedeemed: number;
+  updatedAt: string;
+}
+
+export interface CreditTransaction {
+  id: string;
+  userId: string;
+  amount: number;
+  txType: CreditTxType;
+  rewardKey: CreditRewardKey | null;
+  description: string;
+  referenceType: string | null;
+  referenceId: string | null;
+  actedBy: string | null;
+  createdAt: string;
+}
+
+export interface QuizCreditClaim {
+  id: string;
+  quizKey: string;
+  destinationId: number | null;
+  scorePercent: number;
+  creditsAwarded: number;
+  createdAt: string;
+}
+
+export interface DbContributionSubmission {
+  id: string;
+  userId: string;
+  authorRole: 'contributor' | 'traveller';
+  contributionType: CreditRewardKey;
+  title: string;
+  state: string | null;
+  destinationId: number | null;
+  evidenceNotes: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewedBy: string | null;
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  creditsAwarded: number;
+  createdAt: string;
+}
+
+export interface ContributorKycStatus {
+  status: 'not_started' | 'pending' | 'verified' | 'failed' | 'revoked';
+  provider: string | null;
+  providerReferenceId: string | null;
+  verifiedAt: string | null;
+  bonusAwarded: boolean;
+}
+
 export interface RoleCategoryMeta {
   id: RoleCategory;
   title: string;

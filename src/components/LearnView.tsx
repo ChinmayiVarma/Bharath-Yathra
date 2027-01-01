@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, CheckCircle2, RotateCw, ArrowRight, BookOpen, RotateCcw, Info, X } from 'lucide-react';
+import { Award, CheckCircle2, RotateCw, ArrowRight, BookOpen, RotateCcw, Info, X, Coins } from 'lucide-react';
 import type { ExplorerProgress, Flashcard, QuizQuestion } from '../types';
+import type { QuizCreditSubmitResult, UserCreditsState } from '../services/creditsService';
 import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS, getExplorerRank } from '../data/learning';
 import { evaluateExplorerBadges, type EvaluatedBadge } from '../data/badges';
 import { useModalBehavior } from '../hooks/useModalBehavior';
+
+const OPTION_LETTERS: readonly ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
 
 interface LearnViewProps {
   progress: ExplorerProgress;
@@ -11,9 +14,14 @@ interface LearnViewProps {
   flashcards?: Flashcard[];
   isLoading?: boolean;
   loadError?: string | null;
+  creditsState?: UserCreditsState;
   onRetryLoad?: () => void;
   onAnswerQuestion: (questionId: string, isCorrect: boolean | null, xpValue: number) => void;
   onReviewFlashcard: (cardId: string, xpValue?: number) => void;
+  onCompleteQuizForCredits?: (
+    destinationId: number | null,
+    answersByQuestionId: Record<string, 'A' | 'B' | 'C' | 'D'>,
+  ) => Promise<QuizCreditSubmitResult | null>;
 }
 
 export function LearnView({
@@ -22,14 +30,19 @@ export function LearnView({
   flashcards = HERITAGE_FLASHCARDS,
   isLoading = false,
   loadError = null,
+  creditsState,
   onRetryLoad,
   onAnswerQuestion,
   onReviewFlashcard,
+  onCompleteQuizForCredits,
 }: LearnViewProps) {
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [sessionAnswered, setSessionAnswered] = useState(0);
   const [sessionCorrect, setSessionCorrect] = useState(0);
+  const [sessionAnswersById, setSessionAnswersById] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
+  const [creditClaimResult, setCreditClaimResult] = useState<QuizCreditSubmitResult | null>(null);
+  const [claimingCredits, setClaimingCredits] = useState(false);
   const [quizFinished, setQuizFinished] = useState(false);
 
   const [cardIndex, setCardIndex] = useState(0);
@@ -88,9 +101,35 @@ export function LearnView({
       ? Math.round((progress.firstAttemptCorrectIds.length / firstAttemptTotal) * 100)
       : 0;
 
+  const activeQuizDestinationId = useMemo<number | null | undefined>(() => {
+    if (topicFilter === 'All') return null;
+    const ids = new Set(
+      filteredQuestions
+        .map((q) => q.destinationId)
+        .filter((id): id is number => typeof id === 'number'),
+    );
+    return ids.size === 1 ? Array.from(ids)[0] : undefined;
+  }, [topicFilter, filteredQuestions]);
+
+  const activeQuizKey =
+    activeQuizDestinationId === null
+      ? 'all'
+      : typeof activeQuizDestinationId === 'number'
+        ? `dest:${activeQuizDestinationId}`
+        : null;
+
+  const isQuizRewardClaimed = Boolean(
+    activeQuizKey && creditsState?.quizClaims.some((c) => c.quizKey === activeQuizKey),
+  );
+  const quizRewardAmount = creditsState?.rewardConfigs.quiz_pass.credits ?? 10;
+
   const handleSelectOption = (idx: number) => {
     if (selectedOption !== null || !currentQuestion) return;
     setSelectedOption(idx);
+    const letter = OPTION_LETTERS[idx];
+    if (letter) {
+      setSessionAnswersById((prev) => ({ ...prev, [currentQuestion.id]: letter }));
+    }
     if (currentQuestion.correctIndex === null) {
       setSessionAnswered((n) => n + 1);
       onAnswerQuestion(currentQuestion.id, null, currentQuestion.xp);
@@ -102,10 +141,20 @@ export function LearnView({
     onAnswerQuestion(currentQuestion.id, isCorrect, currentQuestion.xp);
   };
 
-  const handleNextQuestion = () => {
+  const handleNextQuestion = async () => {
     setSelectedOption(null);
     if (questionIndex + 1 >= filteredQuestions.length) {
       setQuizFinished(true);
+      if (
+        onCompleteQuizForCredits &&
+        activeQuizDestinationId !== undefined &&
+        Object.keys(sessionAnswersById).length >= filteredQuestions.length
+      ) {
+        setClaimingCredits(true);
+        const res = await onCompleteQuizForCredits(activeQuizDestinationId, sessionAnswersById);
+        setClaimingCredits(false);
+        setCreditClaimResult(res);
+      }
     } else {
       setQuestionIndex((prev) => prev + 1);
     }
@@ -116,6 +165,8 @@ export function LearnView({
     setSelectedOption(null);
     setSessionAnswered(0);
     setSessionCorrect(0);
+    setSessionAnswersById({});
+    setCreditClaimResult(null);
     setQuizFinished(false);
   };
 
@@ -125,6 +176,8 @@ export function LearnView({
     setSelectedOption(null);
     setSessionAnswered(0);
     setSessionCorrect(0);
+    setSessionAnswersById({});
+    setCreditClaimResult(null);
     setQuizFinished(false);
   };
 
@@ -261,6 +314,59 @@ export function LearnView({
                   </p>
                 </>
               )}
+              {activeQuizKey ? (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#FAF8F4] px-3 py-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-[#57534E]">
+                    <Coins className="h-3.5 w-3.5 text-[#1E3A5F]" />
+                    Reward condition: score ≥50% on full quiz, once per quiz
+                  </span>
+                  <span
+                    className={`font-medium ${
+                      isQuizRewardClaimed ? 'text-[#1B4D3E]' : 'text-[#1E3A5F]'
+                    }`}
+                  >
+                    {isQuizRewardClaimed
+                      ? 'Yathra Credits Claimed'
+                      : `+${quizRewardAmount} Yathra Credits eligible`}
+                  </span>
+                </div>
+              ) : (
+                <div className="mb-4 rounded-md bg-[#FAF8F4] px-3 py-2 text-xs text-[#57534E]">
+                  Multi-destination region filter is practice-only. Select{' '}
+                  <strong>All Topics</strong> (or a single-destination quiz) to submit for
+                  authoritative Yathra Credits.
+                </div>
+              )}
+              {claimingCredits ? (
+                <p className="mt-3 text-xs text-[#57534E]">
+                  Verifying quiz score on server for Yathra Credits...
+                </p>
+              ) : creditClaimResult ? (
+                <div className="mx-auto mt-4 max-w-md rounded-md bg-[#F2EFE9] p-3.5 text-xs text-[#1C1917]">
+                  {creditClaimResult.ok ? (
+                    creditClaimResult.creditsAwarded > 0 ? (
+                      <p className="font-medium text-[#1B4D3E]">
+                        Server verified {creditClaimResult.scorePercent}% ({creditClaimResult.correctCount}/
+                        {creditClaimResult.totalQuestions}). +{creditClaimResult.creditsAwarded} Yathra
+                        Credits added to your wallet!
+                      </p>
+                    ) : creditClaimResult.alreadyClaimed ? (
+                      <p className="text-[#57534E]">
+                        Server verified {creditClaimResult.scorePercent}% — reward for this quiz was
+                        already claimed earlier.
+                      </p>
+                    ) : (
+                      <p className="text-[#8A5A18]">
+                        Server verified {creditClaimResult.scorePercent}% ({creditClaimResult.correctCount}/
+                        {creditClaimResult.totalQuestions}). A score of at least 50% is required for
+                        Yathra Credits; you can retake to earn it.
+                      </p>
+                    )
+                  ) : (
+                    <p className="text-[#57534E]">{creditClaimResult.error}</p>
+                  )}
+                </div>
+              ) : null}
               <button
                 type="button"
                 onClick={handleRestartQuiz}

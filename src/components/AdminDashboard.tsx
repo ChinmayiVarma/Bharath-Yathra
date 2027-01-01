@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { ShieldCheck, Check, X, AlertTriangle, Users, MessageSquare, RotateCcw } from 'lucide-react';
+import { ShieldCheck, Check, X, AlertTriangle, Users, MessageSquare, RotateCcw, Coins } from 'lucide-react';
 import type { Destination, SafetyAlert } from '../types';
 import type {
+  CreditTransaction,
+  DbContributionSubmission,
   DestinationSubmission,
   GovtAdminRequest,
   ReviewSubmission,
   SubmissionStatus,
   UserAccount,
 } from '../types/rbac';
+import { DEFAULT_REWARD_CONFIGS } from '../services/creditsService';
 import {
   canManageGovtAdmins,
   canModerateAlert,
@@ -28,15 +31,26 @@ interface AdminDashboardProps {
   reviews: ReviewSubmission[];
   alerts: SafetyAlert[];
   govtRequests: GovtAdminRequest[];
+  creditSubmissions?: DbContributionSubmission[];
+  creditTransactions?: CreditTransaction[];
   onModerateSubmission: (id: string, status: SubmissionStatus, note: string) => void;
   onModerateReview: (id: string, status: SubmissionStatus, note?: string) => void;
   onModerateAlert: (id: string, status: 'Approved' | 'Rejected', note?: string) => void;
   onDeleteAlert: (id: string) => void;
   onUpdateGovtRequest: (id: string, status: GovtAdminRequest['status']) => void;
+  onModerateCreditSubmission?: (
+    submissionId: string,
+    decision: 'approved' | 'rejected',
+    note: string,
+  ) => Promise<{ ok: boolean; error: string | null }>;
+  onReverseCreditTransaction?: (
+    transactionId: string,
+    reason: string,
+  ) => Promise<{ ok: boolean; error: string | null }>;
   onRequestResetData: () => void;
 }
 
-type AdminTab = 'submissions' | 'reviews' | 'safety' | 'govt';
+type AdminTab = 'submissions' | 'reviews' | 'safety' | 'credits' | 'govt';
 
 export function AdminDashboard({
   user,
@@ -45,17 +59,23 @@ export function AdminDashboard({
   reviews,
   alerts,
   govtRequests,
+  creditSubmissions = [],
+  creditTransactions = [],
   onModerateSubmission,
   onModerateReview,
   onModerateAlert,
   onDeleteAlert,
   onUpdateGovtRequest,
+  onModerateCreditSubmission,
+  onReverseCreditTransaction,
   onRequestResetData,
 }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('submissions');
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [reviewNoteDrafts, setReviewNoteDrafts] = useState<Record<string, string>>({});
   const [alertNoteDrafts, setAlertNoteDrafts] = useState<Record<string, string>>({});
+  const [creditNoteDrafts, setCreditNoteDrafts] = useState<Record<string, string>>({});
+  const [reversalDrafts, setReversalDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
 
   const superAdminAllowed = canManageGovtAdmins(user);
@@ -170,6 +190,19 @@ export function AdminDashboard({
           </p>
         </div>
 
+        <button
+          type="button"
+          onClick={() => {
+            setTab('credits');
+            setError('');
+          }}
+          className={`inline-flex items-center gap-1 rounded-md px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+            tab === 'credits' ? 'bg-white text-[#1C1917] shadow-xs' : 'text-[#57534E]'
+          }`}
+        >
+          <Coins className="h-3.5 w-3.5" />
+          Yathra Credits ({creditSubmissions.filter((s) => s.status === 'pending').length})
+        </button>
         {superAdminAllowed && (
           <button
             type="button"
@@ -240,6 +273,19 @@ export function AdminDashboard({
           }`}
         >
           Safety Advisories ({visibleAlerts.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab('credits');
+            setError('');
+          }}
+          className={`inline-flex items-center gap-1 rounded-md px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+            tab === 'credits' ? 'bg-white text-[#1C1917] shadow-xs' : 'text-[#57534E]'
+          }`}
+        >
+          <Coins className="h-3.5 w-3.5" />
+          Yathra Credits ({creditSubmissions.filter((s) => s.status === 'pending').length})
         </button>
         {superAdminAllowed && (
           <button
@@ -638,6 +684,196 @@ export function AdminDashboard({
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {tab === 'credits' && (
+        <div className="mt-6 space-y-6">
+          <div className="rounded-lg border border-[#E6E0D5] bg-white p-5">
+            <h2 className="font-serif text-xl font-medium text-[#1C1917]">
+              Contribution Credit Moderation &amp; Duplicate Review
+            </h2>
+            <p className="mt-1 text-xs text-[#57534E]">
+              Approve useful contributor or traveller submissions to award configured Yathra Credits,
+              or reject duplicates/low-quality entries with a reason. Self-approval is blocked.
+            </p>
+
+            {creditSubmissions.length === 0 ? (
+              <p className="mt-4 rounded-md bg-[#FAF8F4] p-4 text-xs text-[#57534E]">
+                No database-backed contribution submissions found in this environment.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {creditSubmissions.map((sub) => {
+                  const previewCredits = DEFAULT_REWARD_CONFIGS[sub.contributionType]?.credits ?? 0;
+                  const isOwn = sub.userId === user.id;
+                  return (
+                    <article
+                      key={sub.id}
+                      className="rounded-md border border-[#E6E0D5] bg-[#FAF8F4] p-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <span className="text-[11px] uppercase tracking-[0.1em] text-[#57534E]">
+                            {sub.authorRole} · {sub.contributionType.replace(/_/g, ' ')}
+                            {sub.state ? ` · ${sub.state}` : ''}
+                          </span>
+                          <h3 className="mt-0.5 font-serif text-lg font-medium text-[#1C1917]">
+                            {sub.title}
+                          </h3>
+                          {sub.evidenceNotes && (
+                            <p className="mt-1 text-xs text-[#57534E]">
+                              Evidence: {sub.evidenceNotes}
+                            </p>
+                          )}
+                        </div>
+                        <div className="text-right text-xs">
+                          <span className="font-mono font-semibold text-[#1E3A5F]">
+                            {sub.status === 'pending'
+                              ? `Preview: +${previewCredits} credits`
+                              : sub.status === 'approved'
+                                ? `Awarded: +${sub.creditsAwarded} credits`
+                                : 'Rejected (0 credits)'}
+                          </span>
+                          <p className="mt-0.5 font-mono text-[11px] text-[#78716C] uppercase">
+                            {sub.status}
+                          </p>
+                        </div>
+                      </div>
+
+                      {sub.status === 'pending' && onModerateCreditSubmission && (
+                        <div className="mt-3 space-y-2 border-t border-[#E6E0D5] pt-3">
+                          <input
+                            type="text"
+                            value={creditNoteDrafts[sub.id] ?? ''}
+                            onChange={(e) =>
+                              setCreditNoteDrafts((prev) => ({
+                                ...prev,
+                                [sub.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Moderation note or duplicate/rejection reason (min 8 chars for reject)"
+                            className="w-full rounded-md border border-[#D6CEBE] bg-white px-3 py-1.5 text-xs"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={isOwn}
+                              onClick={async () => {
+                                const res = await onModerateCreditSubmission(
+                                  sub.id,
+                                  'approved',
+                                  creditNoteDrafts[sub.id] ?? 'Approved after manual review.',
+                                );
+                                if (!res.ok) setError(res.error ?? 'Could not approve submission.');
+                                else setError('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-[#1B4D3E] px-3 py-1.5 text-xs font-medium text-[#FAF8F4] disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              Approve (+{previewCredits} Credits)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const note = (creditNoteDrafts[sub.id] ?? '').trim();
+                                if (note.length < 8) {
+                                  setError(
+                                    'Provide a clear rejection/duplicate reason (at least 8 characters).',
+                                  );
+                                  return;
+                                }
+                                const res = await onModerateCreditSubmission(
+                                  sub.id,
+                                  'rejected',
+                                  note,
+                                );
+                                if (!res.ok) setError(res.error ?? 'Could not reject submission.');
+                                else setError('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#8C2D2D]/40 px-3 py-1.5 text-xs font-medium text-[#8C2D2D]"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Reject / Mark Duplicate
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-[#E6E0D5] bg-white p-5">
+            <h3 className="font-serif text-lg font-medium text-[#1C1917]">
+              Credit Ledger Audit &amp; Reversals
+            </h3>
+            {creditTransactions.length === 0 ? (
+              <p className="mt-3 text-xs text-[#57534E]">
+                No database credit transactions recorded yet.
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2.5">
+                {creditTransactions.slice(0, 20).map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="flex flex-col gap-2 rounded-md border border-[#E6E0D5] p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <p className="font-medium text-[#1C1917]">{tx.description}</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-[#78716C]">
+                        {tx.txType} · User {tx.userId.slice(0, 8)}… ·{' '}
+                        {formatDisplayTimestamp(tx.createdAt)}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`font-mono font-semibold ${
+                          tx.amount >= 0 ? 'text-[#1B4D3E]' : 'text-[#8C2D2D]'
+                        }`}
+                      >
+                        {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
+                      </span>
+                      {superAdminAllowed && tx.amount > 0 && onReverseCreditTransaction && (
+                        <>
+                          <input
+                            type="text"
+                            value={reversalDrafts[tx.id] ?? ''}
+                            onChange={(e) =>
+                              setReversalDrafts((prev) => ({
+                                ...prev,
+                                [tx.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Reversal reason (min 8 chars)"
+                            className="rounded border border-[#D6CEBE] px-2 py-1 text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const reason = (reversalDrafts[tx.id] ?? '').trim();
+                              if (reason.length < 8) {
+                                setError('Reversal reason must be at least 8 characters.');
+                                return;
+                              }
+                              const res = await onReverseCreditTransaction(tx.id, reason);
+                              if (!res.ok) setError(res.error ?? 'Reversal failed.');
+                              else setError('');
+                            }}
+                            className="rounded border border-[#8C2D2D]/40 px-2.5 py-1 text-[11px] font-medium text-[#8C2D2D]"
+                          >
+                            Reverse
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </section>

@@ -1,12 +1,16 @@
 import { GraduationCap, CheckCircle2, ArrowRight } from 'lucide-react';
 import type { ExplorerProgress, Flashcard, QuizQuestion } from '../types';
 import type { UserAccount, VerificationFlowKind } from '../types/rbac';
+import type { QuizCreditSubmitResult, UserCreditsState } from '../services/creditsService';
 import { evaluateExplorerBadges, getNextAchievement } from '../data/badges';
 import { LearnView } from './LearnView';
+import { YathraCreditsWallet } from './YathraCreditsWallet';
 
 interface StudentDashboardProps {
   user: UserAccount;
   progress: ExplorerProgress;
+  creditsState: UserCreditsState;
+  creditsLoading?: boolean;
   questions?: QuizQuestion[];
   flashcards?: Flashcard[];
   isLoading?: boolean;
@@ -15,11 +19,17 @@ interface StudentDashboardProps {
   onStartVerification: (flow: VerificationFlowKind) => void;
   onAnswerQuestion: (questionId: string, isCorrect: boolean | null, xpValue: number) => void;
   onReviewFlashcard: (cardId: string, xpValue?: number) => void;
+  onCompleteQuizForCredits?: (
+    destinationId: number | null,
+    answersByQuestionId: Record<string, 'A' | 'B' | 'C' | 'D'>,
+  ) => Promise<QuizCreditSubmitResult | null>;
 }
 
 export function StudentDashboard({
   user,
   progress,
+  creditsState,
+  creditsLoading = false,
   questions,
   flashcards,
   isLoading,
@@ -28,6 +38,7 @@ export function StudentDashboard({
   onStartVerification,
   onAnswerQuestion,
   onReviewFlashcard,
+  onCompleteQuizForCredits,
 }: StudentDashboardProps) {
   const isVerified = user.roles.student === 'verified';
   const badges = evaluateExplorerBadges(progress);
@@ -151,6 +162,14 @@ export function StudentDashboard({
               : 'All current Explorer badges earned.'}
           </p>
         </div>
+
+        <div className="mt-4">
+          <YathraCreditsWallet
+            creditsState={creditsState}
+            loading={creditsLoading}
+            title="Student Yathra Credits Wallet"
+          />
+        </div>
       </section>
 
       {/* Reuse existing Gamified LearnView intact */}
@@ -160,9 +179,11 @@ export function StudentDashboard({
         flashcards={flashcards}
         isLoading={isLoading}
         loadError={loadError}
+        creditsState={creditsState}
         onRetryLoad={onRetryLoad}
         onAnswerQuestion={onAnswerQuestion}
         onReviewFlashcard={onReviewFlashcard}
+        onCompleteQuizForCredits={onCompleteQuizForCredits}
       />
     </div>
   );

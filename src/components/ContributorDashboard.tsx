@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, AlertCircle, MapPinPlus, Info, Eye, Pencil, Upload, Trash2 } from 'lucide-react';
 import type { Category, Destination, Region } from '../types';
 import type { DestinationSubmission, UserAccount, VerificationFlowKind } from '../types/rbac';
+import type { UserCreditsState } from '../services/creditsService';
+import { YathraCreditsWallet } from './YathraCreditsWallet';
+import { ContributorKycCard } from './ContributorKycCard';
 import {
   canEditSubmission,
   canSubmitDestination,
@@ -20,6 +23,8 @@ interface ContributorDashboardProps {
   user: UserAccount;
   destinations: Destination[];
   submissions: DestinationSubmission[];
+  creditsState?: UserCreditsState;
+  creditsLoading?: boolean;
   onStartVerification: (flow: VerificationFlowKind) => void;
   onSubmitDestination: (submission: DestinationSubmission) => void;
   onUpdateSubmission: (submission: DestinationSubmission) => void;
@@ -37,6 +42,8 @@ export function ContributorDashboard({
   user,
   destinations,
   submissions,
+  creditsState,
+  creditsLoading = false,
   onStartVerification,
   onSubmitDestination,
   onUpdateSubmission,
@@ -396,6 +403,21 @@ export function ContributorDashboard({
           <strong>Not yet verified</strong> until backed by verified field/official data.
         </p>
       </div>
+
+      {creditsState && (
+        <div className="mt-6 space-y-6">
+          <YathraCreditsWallet
+            creditsState={creditsState}
+            loading={creditsLoading}
+            title="Contributor Yathra Credits Wallet"
+          />
+          <ContributorKycCard
+            kycStatus={creditsState.kycStatus}
+            bonusCredits={creditsState.rewardConfigs.contributor_kyc_bonus.credits}
+            isSupabaseSession={user.authProvider === 'supabase'}
+          />
+        </div>
+      )}
 
       <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-12">
         {/* Submission Form / Preview */}

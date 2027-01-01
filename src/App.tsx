@@ -16,6 +16,18 @@ import { HERITAGE_FLASHCARDS, QUIZ_QUESTIONS } from './data/learning';
 import { fetchLearningContent } from './services/learningService';
 import { fetchApprovedDestinations } from './services/destinationService';
 import {
+  DEFAULT_REWARD_CONFIGS,
+  fetchAdminCreditsOverview,
+  fetchUserCreditsState,
+  moderateContributionSubmission,
+  reverseCreditTransaction,
+  submitContributionForReview,
+  submitQuizForCredits,
+  type QuizCreditSubmitResult,
+  type UserCreditsState,
+} from './services/creditsService';
+import { YathraCreditsWallet } from './components/YathraCreditsWallet';
+import {
   signOutAdminFromSupabase,
 } from './services/adminAuthService';
 import {
@@ -30,6 +42,8 @@ import {
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import type {
   AppScreen,
+  CreditTransaction,
+  DbContributionSubmission,
   DestinationSubmission,
   GovtAdminRequest,
   ReviewModerationHistoryEntry,
@@ -720,6 +734,131 @@ export function App() {
     if (!sessionUserId || sessionUserId === DEMO_SANDBOX_ADMIN.id) return null;
     return accounts.find((a) => a.id === sessionUserId) ?? null;
   }, [accounts, sessionUserId, supabaseAdminAccount]);
+
+  const [creditsState, setCreditsState] = useState<UserCreditsState>({
+    authoritative: false,
+    wallet: null,
+    transactions: [],
+    quizClaims: [],
+    submissions: [],
+    rewardConfigs: DEFAULT_REWARD_CONFIGS,
+    kycStatus: {
+      status: 'not_started',
+      provider: null,
+      providerReferenceId: null,
+      verifiedAt: null,
+      bonusAwarded: false,
+    },
+    error: null,
+  });
+  const [creditsLoading, setCreditsLoading] = useState(false);
+  const [adminCreditSubmissions, setAdminCreditSubmissions] = useState<DbContributionSubmission[]>([]);
+  const [adminCreditTransactions, setAdminCreditTransactions] = useState<CreditTransaction[]>([]);
+
+  const refreshCredits = useCallback(async () => {
+    if (!currentUser || currentUser.authProvider !== 'supabase') {
+      setCreditsState((prev) => ({
+        ...prev,
+        authoritative: false,
+        wallet: null,
+        transactions: [],
+        quizClaims: [],
+        submissions: [],
+        error: null,
+      }));
+      setAdminCreditSubmissions([]);
+      setAdminCreditTransactions([]);
+      return;
+    }
+    setCreditsLoading(true);
+    const nextState = await fetchUserCreditsState(currentUser.id);
+    setCreditsState(nextState);
+    if (isAuthorizedAdmin(currentUser)) {
+      const adminOverview = await fetchAdminCreditsOverview();
+      setAdminCreditSubmissions(adminOverview.submissions);
+      setAdminCreditTransactions(adminOverview.transactions);
+    }
+    setCreditsLoading(false);
+  }, [currentUser]);
+
+  useEffect(() => {
+    void refreshCredits();
+  }, [refreshCredits]);
+
+  const handleCompleteQuizForCredits = useCallback(
+    async (
+      destinationId: number | null,
+      answersByQuestionId: Record<string, 'A' | 'B' | 'C' | 'D'>,
+    ): Promise<QuizCreditSubmitResult | null> => {
+      if (!currentUser || currentUser.authProvider !== 'supabase') {
+        return null;
+      }
+      const res = await submitQuizForCredits({ destinationId, answersByQuestionId });
+      if (res.ok) {
+        await refreshCredits();
+      }
+      return res;
+    },
+    [currentUser, refreshCredits],
+  );
+
+  const handleModerateCreditSubmission = useCallback(
+    async (submissionId: string, decision: 'approved' | 'rejected', note: string) => {
+      const res = await moderateContributionSubmission({ submissionId, decision, note });
+      if (res.ok) {
+        await refreshCredits();
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [refreshCredits],
+  );
+
+  const handleReverseCreditTransaction = useCallback(
+    async (transactionId: string, reason: string) => {
+      const res = await reverseCreditTransaction({ transactionId, reason });
+      if (res.ok) {
+        await refreshCredits();
+      }
+      return res;
+    },
+    [refreshCredits],
+  );
+
+  const contributionSubmitPendingRef = useRef(false);
+
+  const queueDatabaseContribution = useCallback(
+    (
+      params: Parameters<typeof submitContributionForReview>[0],
+      messages: {
+        pending: string;
+        success: string;
+        failurePrefix: string;
+      },
+    ) => {
+      contributionSubmitPendingRef.current = true;
+      showNotice('info', messages.pending);
+      void submitContributionForReview(params)
+        .then((res) => {
+          if (res.ok) {
+            void refreshCredits();
+            showNotice('success', messages.success);
+          } else {
+            showNotice('error', `${messages.failurePrefix}: ${res.error ?? 'Unknown error'}.`);
+          }
+        })
+        .catch((err: unknown) => {
+          const fallbackMsg =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Unexpected network or server error.';
+          showNotice('error', `${messages.failurePrefix}: ${fallbackMsg}`);
+        })
+        .finally(() => {
+          contributionSubmitPendingRef.current = false;
+        });
+    },
+    [refreshCredits],
+  );
 
   const progressKey = currentUser?.id ?? GUEST_PROGRESS_KEY;
   const progress = useMemo(
@@ -1475,6 +1614,11 @@ export function App() {
       return;
     }
 
+    if (currentUser.authProvider === 'supabase' && contributionSubmitPendingRef.current) {
+      showNotice('info', 'A submission is already in progress. Please wait for it to finish.');
+      return;
+    }
+
     const canonicalState = normalizeIndianState(submission.state);
     if (!canonicalState) {
       showNotice('error', 'Select a valid Indian State or Union Territory.');
@@ -1537,10 +1681,34 @@ export function App() {
 
     setSubmissions(nextSubmissions);
     setProgressByUser(nextProgress);
-    showNotice(
-      'success',
-      `"${enriched.name}" submitted to the moderation queue. XP (+60) is awarded once upon approval. Content approval never marks the site safe.`,
-    );
+    if (currentUser.authProvider === 'supabase') {
+      queueDatabaseContribution(
+        {
+          authorRole: 'contributor',
+          contributionType: 'destination_submission',
+          title: enriched.name,
+          state: canonicalState,
+          destinationId: null,
+          evidenceNotes: enriched.references || 'Submitted via Contributor workspace',
+          payload: {
+            district: enriched.district,
+            category: enriched.category,
+            lat: enriched.lat,
+            lon: enriched.lon,
+          },
+        },
+        {
+          pending: `Saving "${enriched.name}" to the database moderation queue…`,
+          success: `"${enriched.name}" saved to the database moderation queue (Pending Review).`,
+          failurePrefix: 'Saved locally in browser only — database submission failed',
+        },
+      );
+    } else {
+      showNotice(
+        'success',
+        `"${enriched.name}" saved locally to the prototype moderation queue. Content approval never marks the site safe.`,
+      );
+    }
   };
 
   // Enforce ownership + contributor verification + status guard inside update handler
@@ -1797,6 +1965,11 @@ export function App() {
       return;
     }
 
+    if (currentUser.authProvider === 'supabase' && contributionSubmitPendingRef.current) {
+      showNotice('info', 'A submission is already in progress. Please wait for it to finish.');
+      return;
+    }
+
     const duplicate = reviews.some(
       (r) => r.authorId === currentUser.id && r.destinationId === review.destinationId,
     );
@@ -1858,10 +2031,33 @@ export function App() {
 
     setReviews(nextReviews);
     setProgressByUser(nextProgress);
-    showNotice(
-      'success',
-      'Review submitted for moderation. Evidence submitted – authenticity not independently verified.',
-    );
+    if (currentUser.authProvider === 'supabase') {
+      const destState = destinations.find((d) => d.id === safeReview.destinationId)?.state ?? null;
+      const numericDestId = safeReview.destinationId.startsWith('db-')
+        ? Number.parseInt(safeReview.destinationId.slice(3), 10)
+        : null;
+      queueDatabaseContribution(
+        {
+          authorRole: 'traveller',
+          contributionType: 'travel_review',
+          title: `Review: ${safeReview.destinationName}`,
+          state: destState,
+          destinationId: Number.isFinite(numericDestId) ? numericDestId : null,
+          evidenceNotes: safeReview.evidenceSummary || safeReview.comment,
+          payload: { rating: safeReview.rating, visitDate: safeReview.visitDate },
+        },
+        {
+          pending: 'Saving review to the database moderation queue…',
+          success: `Your review for ${safeReview.destinationName} was saved to the database moderation queue (Pending Review).`,
+          failurePrefix: 'Review saved locally in browser only — database submission failed',
+        },
+      );
+    } else {
+      showNotice(
+        'success',
+        `Review for ${safeReview.destinationName} saved locally in browser prototype (Pending Review). Evidence submitted – authenticity not independently verified.`,
+      );
+    }
   };
 
   const handleUpdateReview = (updated: ReviewSubmission) => {
@@ -2023,6 +2219,11 @@ export function App() {
       return;
     }
 
+    if (currentUser.authProvider === 'supabase' && contributionSubmitPendingRef.current) {
+      showNotice('info', 'A submission is already in progress. Please wait for it to finish.');
+      return;
+    }
+
     const targetDest = destinations.find((d) => d.id === alert.destinationId);
     if (!targetDest) {
       showNotice('error', 'Select a valid destination for this advisory.');
@@ -2075,7 +2276,32 @@ export function App() {
       return;
     }
     setAlerts(nextAlerts);
-    showNotice('info', 'Advisory submitted for moderation. It will not appear publicly until approved.');
+    if (currentUser.authProvider === 'supabase') {
+      const numericDestId = targetDest.id.startsWith('db-')
+        ? Number.parseInt(targetDest.id.slice(3), 10)
+        : null;
+      queueDatabaseContribution(
+        {
+          authorRole: 'traveller',
+          contributionType: 'safety_info',
+          title: safeAlert.title,
+          state: targetDest.state,
+          destinationId: Number.isFinite(numericDestId) ? numericDestId : null,
+          evidenceNotes: safeAlert.detail,
+          payload: { severity: safeAlert.severity, expiresAt: safeAlert.expiresAt },
+        },
+        {
+          pending: 'Saving safety advisory to the database moderation queue…',
+          success: 'Safety advisory saved to the database moderation queue (Pending Review).',
+          failurePrefix: 'Advisory saved locally in browser only — database submission failed',
+        },
+      );
+    } else {
+      showNotice(
+        'info',
+        'Advisory saved locally in browser prototype (Pending Review). It will not appear publicly until approved.',
+      );
+    }
   };
 
   const handleModerateAlert = (id: string, status: 'Approved' | 'Rejected', note?: string) => {
@@ -2588,9 +2814,11 @@ export function App() {
             flashcards={learningFlashcards}
             isLoading={learningLoading}
             loadError={learningError}
+            creditsState={creditsState}
             onRetryLoad={loadLearningContent}
             onAnswerQuestion={handleAnswerQuestion}
             onReviewFlashcard={handleReviewFlashcard}
+            onCompleteQuizForCredits={handleCompleteQuizForCredits}
           />
         )}
 
@@ -2609,6 +2837,8 @@ export function App() {
               <StudentDashboard
                 user={currentUser}
                 progress={progress}
+                creditsState={creditsState}
+                creditsLoading={creditsLoading}
                 questions={learningQuestions}
                 flashcards={learningFlashcards}
                 isLoading={learningLoading}
@@ -2617,6 +2847,7 @@ export function App() {
                 onStartVerification={setVerificationFlow}
                 onAnswerQuestion={handleAnswerQuestion}
                 onReviewFlashcard={handleReviewFlashcard}
+                onCompleteQuizForCredits={handleCompleteQuizForCredits}
               />
             )}
 
@@ -2668,6 +2899,13 @@ export function App() {
                       </div>
                     ) : null}
                   </div>
+                  <div className="mt-4">
+                    <YathraCreditsWallet
+                      creditsState={creditsState}
+                      loading={creditsLoading}
+                      title="Traveller Yathra Credits Wallet"
+                    />
+                  </div>
                 </section>
                 <ExploreView
                   destinations={destinations}
@@ -2696,6 +2934,8 @@ export function App() {
                 user={currentUser}
                 destinations={destinations}
                 submissions={submissions}
+                creditsState={creditsState}
+                creditsLoading={creditsLoading}
                 onStartVerification={setVerificationFlow}
                 onSubmitDestination={handleSubmitDestination}
                 onUpdateSubmission={handleUpdateSubmission}
@@ -2723,11 +2963,15 @@ export function App() {
                 reviews={reviews}
                 alerts={alerts}
                 govtRequests={govtRequests}
+                creditSubmissions={adminCreditSubmissions}
+                creditTransactions={adminCreditTransactions}
                 onModerateSubmission={handleModerateSubmission}
                 onModerateReview={handleModerateReview}
                 onModerateAlert={handleModerateAlert}
                 onDeleteAlert={handleDeleteAlert}
                 onUpdateGovtRequest={handleUpdateGovtRequest}
+                onModerateCreditSubmission={handleModerateCreditSubmission}
+                onReverseCreditTransaction={handleReverseCreditTransaction}
                 onRequestResetData={() => setResetConfirmOpen(true)}
               />
             )}
